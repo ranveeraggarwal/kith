@@ -105,8 +105,15 @@ export function subtractDaysIso(baseIso: string, days: number): string {
 
   const baseUtcMs = parseIsoDateToUtcMs(baseIso);
   const shiftedDate = new Date(baseUtcMs - Math.trunc(days) * MS_PER_DAY);
+  if (!Number.isFinite(shiftedDate.getTime())) {
+    throw new Error(`Date offset overflow for "${baseIso}" by ${String(days)} days.`);
+  }
+  const year = shiftedDate.getUTCFullYear();
+  if (year < 0 || year > 9999) {
+    throw new Error(`Shifted year ${String(year)} is outside valid YYYY-MM-DD bounds (0000-9999).`);
+  }
   return formatIsoDateParts(
-    shiftedDate.getUTCFullYear(),
+    year,
     shiftedDate.getUTCMonth() + 1,
     shiftedDate.getUTCDate(),
   );
@@ -138,19 +145,20 @@ export function daysBetweenLocalDates(
  * @returns Display label for friend directory rows and profile headers.
  */
 export function formatDaysSinceMet(daysSinceMet: number | null): string {
-  if (daysSinceMet === null) {
+  if (daysSinceMet === null || !Number.isFinite(daysSinceMet)) {
     return 'No meetups yet';
   }
-  if (daysSinceMet === 0) {
+  const wholeDays = Math.trunc(daysSinceMet);
+  if (wholeDays === 0) {
     return 'Met today';
   }
-  if (daysSinceMet === 1) {
+  if (wholeDays === 1) {
     return '1 day ago';
   }
-  if (daysSinceMet > 1) {
-    return `${daysSinceMet} days ago`;
+  if (wholeDays > 1) {
+    return `${wholeDays} days ago`;
   }
-  return `In ${Math.abs(daysSinceMet)}d`;
+  return `In ${Math.abs(wholeDays)}d`;
 }
 
 /**

@@ -58,9 +58,12 @@ describe('subtractDaysIso', () => {
     expect(subtractDaysIso('2026-11-02', 2)).toBe('2026-10-31');
   });
 
-  it('throws an Error for invalid inputs', () => {
+  it('throws an Error for invalid inputs and out-of-range offsets', () => {
     expect(() => subtractDaysIso('2026-02-30', 1)).toThrow(Error);
     expect(() => subtractDaysIso('2026-11-27', Number.NaN)).toThrow(Error);
+    expect(() => subtractDaysIso('2026-01-01', 1e15)).toThrow(Error);
+    expect(() => subtractDaysIso('0000-01-01', 1)).toThrow(Error);
+    expect(() => subtractDaysIso('9999-12-31', -1)).toThrow(Error);
   });
 });
 
@@ -95,6 +98,14 @@ describe('formatDaysSinceMet', () => {
     expect(formatDaysSinceMet(1)).toBe('1 day ago');
     expect(formatDaysSinceMet(14)).toBe('14 days ago');
     expect(formatDaysSinceMet(-5)).toBe('In 5d');
+  });
+
+  it('handles NaN, Infinity, and fractional day inputs safely', () => {
+    expect(formatDaysSinceMet(Number.NaN)).toBe('No meetups yet');
+    expect(formatDaysSinceMet(Number.POSITIVE_INFINITY)).toBe('No meetups yet');
+    expect(formatDaysSinceMet(Number.NEGATIVE_INFINITY)).toBe('No meetups yet');
+    expect(formatDaysSinceMet(0.5)).toBe('Met today');
+    expect(formatDaysSinceMet(1.9)).toBe('1 day ago');
   });
 });
 

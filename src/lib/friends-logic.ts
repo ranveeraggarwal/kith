@@ -5,13 +5,7 @@
  */
 
 import { daysBetweenLocalDates } from '@/lib/dates';
-import type {
-  Friend,
-  FriendWithStats,
-  Note,
-  NoteSortOrder,
-  SortMode,
-} from '@/lib/types';
+import type { Friend, FriendWithStats, Note, NoteSortOrder, SortMode } from '@/lib/types';
 
 const SNIPPET_CONTEXT_BEFORE = 32;
 const SNIPPET_MAX_LENGTH = 96;
@@ -113,26 +107,54 @@ function findNewestMatchingNote(friendNotes: readonly Note[], normalizedQuery: s
   return newestMatch;
 }
 
+function findMatchBounds(text: string, query: string): { start: number; end: number } | null {
+  const lower = text.toLowerCase();
+  const lowerStart = lower.indexOf(query);
+  if (lowerStart < 0) {
+    return null;
+  }
+  if (lower.length === text.length) {
+    return { start: lowerStart, end: lowerStart + query.length };
+  }
+  const lowerEnd = lowerStart + query.length;
+  let origStart = -1;
+  let cursor = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const step = text[i].toLowerCase().length;
+    if (origStart === -1 && cursor + step > lowerStart) {
+      origStart = i;
+    }
+    cursor += step;
+    if (cursor >= lowerEnd) {
+      return { start: origStart === -1 ? i : origStart, end: i + 1 };
+    }
+  }
+  return null;
+}
+
 function extractMatchedSnippet(contentText: string, normalizedQuery: string): string {
   const collapsed = contentText.replace(/\s+/g, ' ').trim();
-  const matchIndex = collapsed.toLowerCase().indexOf(normalizedQuery);
-  if (matchIndex < 0) {
-    return collapsed.slice(0, SNIPPET_MAX_LENGTH);
-  }
-  let start = Math.max(0, matchIndex - SNIPPET_CONTEXT_BEFORE);
-  if (start > 0) {
+  const bounds = findMatchBounds(collapsed, normalizedQuery);
+  let start = bounds === null ? 0 : Math.max(0, bounds.start - SNIPPET_CONTEXT_BEFORE);
+  if (bounds !== null && start > 0) {
     const nextSpace = collapsed.indexOf(' ', start);
-    if (nextSpace !== -1 && nextSpace < matchIndex) {
+    if (nextSpace !== -1 && nextSpace < bounds.start) {
       start = nextSpace + 1;
     }
   }
-  const minEnd = matchIndex + normalizedQuery.length;
+  const minEnd = bounds === null ? 0 : bounds.end;
   let end = Math.min(collapsed.length, Math.max(minEnd, start + SNIPPET_MAX_LENGTH));
-  if (end < collapsed.length) {
+  if (bounds !== null && end < collapsed.length) {
     const prevSpace = collapsed.lastIndexOf(' ', end);
     if (prevSpace >= minEnd) {
       end = prevSpace;
     }
+  }
+  if (start > 0 && collapsed.charCodeAt(start) >= 0xdc00 && collapsed.charCodeAt(start) <= 0xdfff) {
+    start -= 1;
+  }
+  if (end > start && end < collapsed.length && collapsed.charCodeAt(end - 1) >= 0xd800 && collapsed.charCodeAt(end - 1) <= 0xdbff) {
+    end += 1;
   }
   const prefix = start > 0 ? '…' : '';
   const suffix = end < collapsed.length ? '…' : '';
@@ -140,11 +162,7 @@ function extractMatchedSnippet(contentText: string, normalizedQuery: string): st
 }
 
 /** Computes meetup recency and note statistics for a single friend. */
-export function computeFriendStats(
-  friend: Friend,
-  friendNotes: readonly Note[],
-  todayIso?: string,
-): FriendWithStats {
+export function computeFriendStats(friend: Friend, friendNotes: readonly Note[], todayIso?: string): FriendWithStats {
   let noteCount = 0;
   let lastMetDate: string | null = null;
   for (const note of friendNotes) {
@@ -161,11 +179,7 @@ export function computeFriendStats(
 }
 
 /** Enriches a list of friends with computed meetup recency and note counts. */
-export function computeFriendsWithStats(
-  friends: readonly Friend[],
-  notes: readonly Note[],
-  todayIso?: string,
-): FriendWithStats[] {
+export function computeFriendsWithStats(friends: readonly Friend[], notes: readonly Note[], todayIso?: string): FriendWithStats[] {
   const notesByFriend = groupNotesByFriendId(notes);
   return friends.map((friend: Friend): FriendWithStats =>
     computeFriendStats(friend, notesByFriend.get(friend.id) ?? [], todayIso),
@@ -173,10 +187,7 @@ export function computeFriendsWithStats(
 }
 
 /** Sorts friends according to the active sort mode without mutating input. */
-export function sortFriends(
-  friends: readonly FriendWithStats[],
-  mode: SortMode,
-): FriendWithStats[] {
+export function sortFriends(friends: readonly FriendWithStats[], mode: SortMode): FriendWithStats[] {
   return [...friends].sort((left: FriendWithStats, right: FriendWithStats): number => {
     if (mode === 'notes') {
       const countDiff = right.noteCount - left.noteCount;
@@ -202,17 +213,10 @@ export function sortFriends(
 }
 
 /** Filters friends across profile fields and note bodies with snippets. */
-export function filterFriends(
-  friends: readonly FriendWithStats[],
-  notes: readonly Note[],
-  query: string,
-): FriendWithStats[] {
+export function filterFriends(friends: readonly FriendWithStats[], notes: readonly Note[], query: string): FriendWithStats[] {
   const normalizedQuery = normalizeText(query);
   if (normalizedQuery.length === 0) {
-    return friends.map((friend: FriendWithStats): FriendWithStats => ({
-      ...friend,
-      matchedSnippet: null,
-    }));
+    return friends.map((friend: FriendWithStats): FriendWithStats => ({ ...friend, matchedSnippet: null }));
   }
   const notesByFriend = groupNotesByFriendId(notes);
   const results: FriendWithStats[] = [];

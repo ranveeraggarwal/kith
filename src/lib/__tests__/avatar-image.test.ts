@@ -29,9 +29,16 @@ describe('getFriendInitials', () => {
     expect(getFriendInitials('', '')).toBe('?');
   });
 
-  it('preserves full Unicode emoji surrogate pairs without splitting', () => {
+  it('preserves full Unicode emoji grapheme clusters, NFD accents, and caps expanding uppercase', () => {
     expect(getFriendInitials('🌟', null)).toBe('🌟');
     expect(getFriendInitials('Alex', '🏃')).toBe('A🏃');
+    expect(getFriendInitials('🇮🇳', 'India')).toBe('🇮🇳I');
+    expect(getFriendInitials('Alex', '🇮🇳')).toBe('A🇮🇳');
+    expect(getFriendInitials('👨‍👩‍👧‍👦', 'Family')).toBe('👨‍👩‍👧‍👦F');
+    expect(getFriendInitials('👩🏽‍💻', 'Work')).toBe('👩🏽‍💻W');
+    expect(getFriendInitials('❤️', 'Love')).toBe('❤️L');
+    expect(getFriendInitials('e\u0301lise', 'Cafe\u0301')).toBe('ÉC');
+    expect(getFriendInitials('ßeta', 'Work')).toBe('SW');
   });
 });
 

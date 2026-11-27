@@ -253,6 +253,32 @@ describe('filterFriends', () => {
     expect(spacedNote[0].id).toBe('devon');
     expect(spacedNote[0].matchedSnippet).toContain('oat cortados');
   });
+
+  it('extracts snippets cleanly after U+0130 characters and across emoji surrogate pairs', () => {
+    const unicodeNotes: Note[] = [
+      makeNote({
+        id: 'u-istanbul',
+        friendId: 'maya',
+        noteDate: '2026-11-26',
+        contentText: `${'İ'.repeat(40)} TARGET_WORD ${'x'.repeat(120)}`,
+      }),
+      makeNote({
+        id: 'u-emoji',
+        friendId: 'devon',
+        noteDate: '2026-11-26',
+        contentText: `x${'🎉'.repeat(25)}MATCH${'🚀'.repeat(50)}`,
+      }),
+    ];
+    const targetHit = filterFriends(enriched, unicodeNotes, 'target_word');
+    expect(targetHit).toHaveLength(1);
+    expect(targetHit[0].matchedSnippet).toContain('TARGET_WORD');
+
+    const emojiHit = filterFriends(enriched, unicodeNotes, 'match');
+    expect(emojiHit).toHaveLength(1);
+    const snippet = emojiHit[0].matchedSnippet ?? '';
+    expect(snippet).toContain('MATCH');
+    expect(snippet.isWellFormed()).toBe(true);
+  });
 });
 
 describe('sortNotesChronologically', () => {

@@ -12,7 +12,11 @@ export const MAX_AVATAR_INPUT_BYTES = 10 * 1024 * 1024;
 const AVATAR_ENCODE_QUALITY = 0.85;
 const JPEG_FALLBACK_BACKGROUND = '#FAF7F2';
 const ALPHANUMERIC_CHAR_PATTERN = /[\p{L}\p{N}]/u;
-const EMOJI_CHAR_PATTERN = /\p{Extended_Pictographic}/u;
+const TAG_EMOJI_PATTERN = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+const GRAPHEME_SEGMENTER =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
 
 /** Accessible background and foreground color pair for initials avatars. */
 export interface AvatarPaletteSwatch {
@@ -30,9 +34,41 @@ const AVATAR_PALETTE: readonly AvatarPaletteSwatch[] = [
   { background: '#EEDCC9', foreground: '#6C3A16' }, // Siena
 ];
 
-function findFirstAlphanumeric(text: string): string {
-  const match = ALPHANUMERIC_CHAR_PATTERN.exec(text.trim());
-  return match === null ? '' : match[0];
+function splitGraphemes(text: string): string[] {
+  if (GRAPHEME_SEGMENTER !== null) {
+    return Array.from(GRAPHEME_SEGMENTER.segment(text), (part) => part.segment);
+  }
+  return Array.from(text);
+}
+
+function firstGrapheme(text: string): string {
+  if (GRAPHEME_SEGMENTER !== null) {
+    for (const part of GRAPHEME_SEGMENTER.segment(text)) {
+      return part.segment;
+    }
+    return '';
+  }
+  return Array.from(text)[0] ?? '';
+}
+
+function extractInitialGrapheme(rawText: string, allowAnyFallback: boolean): string {
+  const normalized = rawText.normalize('NFC').trim();
+  if (normalized.length === 0) {
+    return '';
+  }
+  const graphemes = splitGraphemes(normalized);
+  const alnum = graphemes.find((grapheme) => ALPHANUMERIC_CHAR_PATTERN.test(grapheme));
+  let chosen = alnum ?? '';
+  if (chosen.length === 0) {
+    const leading = graphemes[0] ?? '';
+    if (allowAnyFallback || TAG_EMOJI_PATTERN.test(leading)) {
+      chosen = leading;
+    }
+  }
+  if (chosen.length === 0) {
+    return '';
+  }
+  return firstGrapheme(chosen.toUpperCase());
 }
 
 function loadImageFromFile(file: File): Promise<HTMLImageElement> {
@@ -110,26 +146,20 @@ async function encodeAvatarImage(
 
 /**
  * Computes 1-2 uppercase initials from a friend's first name and optional
- * last name or context tag without splitting Unicode surrogate pairs.
+ * last name or context tag without splitting Unicode grapheme clusters.
  *
  * @param firstName Required friend first name.
  * @param lastNameOrTag Optional last name or disambiguating context tag.
- * @returns Uppercase initials (1-2 characters), or '?' when empty.
+ * @returns Uppercase initials (1-2 graphemes), or '?' when empty.
  */
 export function getFriendInitials(
   firstName: string,
   lastNameOrTag: string | null,
 ): string {
-  const trimmedFirst = firstName.trim();
-  const firstFallback = Array.from(trimmedFirst)[0] ?? '';
-  const firstChar = findFirstAlphanumeric(trimmedFirst) || firstFallback;
-
-  const trimmedTag = lastNameOrTag !== null ? lastNameOrTag.trim() : '';
-  const tagFirstCodePoint = Array.from(trimmedTag)[0] ?? '';
-  const tagFallback = EMOJI_CHAR_PATTERN.test(tagFirstCodePoint) ? tagFirstCodePoint : '';
-  const secondChar = trimmedTag.length > 0 ? findFirstAlphanumeric(trimmedTag) || tagFallback : '';
-
-  const combined = `${firstChar}${secondChar}`.toUpperCase();
+  const firstInitial = extractInitialGrapheme(firstName, true);
+  const secondInitial =
+    lastNameOrTag !== null ? extractInitialGrapheme(lastNameOrTag, false) : '';
+  const combined = `${firstInitial}${secondInitial}`;
   return combined.length === 0 ? '?' : combined;
 }
 

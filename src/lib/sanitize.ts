@@ -80,22 +80,22 @@ function findTagEnd(html: string, startIndex: number): number {
 
 /** Finds the index past the closing `</script>` or `</style>` tag. */
 function findRawBlockCloseEnd(html: string, startIndex: number, tagName: string): number {
-  const lowerHtml = html.toLowerCase();
-  const needle = `</${tagName}`;
   let searchFrom = startIndex;
-
-  while (searchFrom < lowerHtml.length) {
-    const found = lowerHtml.indexOf(needle, searchFrom);
+  while (searchFrom < html.length) {
+    const found = html.indexOf('</', searchFrom);
     if (found === -1) {
       return html.length;
     }
-    const afterName = found + needle.length;
+    const nameStart = found + 2;
+    const afterName = nameStart + tagName.length;
     const nextChar = html[afterName];
-    if (nextChar === undefined || nextChar === '>' || nextChar === '/' || isHtmlWhitespace(nextChar)) {
+    const boundaryOk =
+      nextChar === undefined || nextChar === '>' || nextChar === '/' || isHtmlWhitespace(nextChar);
+    if (boundaryOk && html.slice(nameStart, afterName).toLowerCase() === tagName) {
       const closeGt = html.indexOf('>', afterName);
       return closeGt === -1 ? html.length : closeGt + 1;
     }
-    searchFrom = afterName;
+    searchFrom = nameStart;
   }
   return html.length;
 }

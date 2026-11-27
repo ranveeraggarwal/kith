@@ -103,6 +103,25 @@ describe('sanitizeNoteHtml', () => {
     }
   });
 
+  it('preserves text after script/style blocks when Unicode U+0130 expands on lowercase', () => {
+    const prefixed = `${'İ'.repeat(10)}<script>alert(1)</script><p>Hello world</p>`;
+    expect(sanitizeNoteHtml(prefixed)).toBe(`${'İ'.repeat(10)}<p>Hello world</p>`);
+    expect(sanitizeNoteHtml('<script>İİ</script><p>Keep me!</p>')).toBe('<p>Keep me!</p>');
+    expect(sanitizeNoteHtml('<p>İstanbul</p><style>body{}</style><p>Safe</p>')).toBe(
+      '<p>İstanbul</p><p>Safe</p>',
+    );
+  });
+
+  it('strips repeated script blocks in linear time without quadratic slowdown', () => {
+    const repeated = '<script></script>'.repeat(5000);
+    const startMs = performance.now();
+    const sanitized = sanitizeNoteHtml(repeated);
+    const elapsedMs = performance.now() - startMs;
+
+    expect(sanitized).toBe('');
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
   it('returns empty string for empty input', () => {
     expect(sanitizeNoteHtml('')).toBe('');
   });
