@@ -1,120 +1,204 @@
 /**
  * @fileoverview Strict allowlist HTML sanitizer and plain-text extractor for
- * Kith rich-text notes. Runs identically in browser, SSR, and Node/Vitest
- * environments without requiring a DOM implementation.
+ * Kith rich-text notes. Uses a linear-time tag scanner and fail-closed angle
+ * bracket escaping so it runs identically in browser, SSR, and Node/Vitest.
  */
 
 const ALLOWED_TAGS: ReadonlySet<string> = new Set([
-  'p',
-  'strong',
-  'em',
-  'u',
-  'ul',
-  'ol',
-  'li',
-  'br',
+  'p', 'strong', 'em', 'u', 'ul', 'ol', 'li', 'br',
 ]);
-
-const TAG_ALIASES: Readonly<Record<string, string>> = {
-  b: 'strong',
-  i: 'em',
-};
-
+const TAG_ALIASES: Readonly<Record<string, string>> = { b: 'strong', i: 'em' };
 const HTML_ENTITY_MAP: Readonly<Record<string, string>> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&#x27;': "'",
-  '&apos;': "'",
-  '&nbsp;': ' ',
+  '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"',
+  '&#39;': "'", '&#x27;': "'", '&apos;': "'", '&nbsp;': ' ',
 };
+const SPECIAL_MARKUP: ReadonlyArray<readonly [string, string]> = [
+  ['<!--', '-->'],
+  ['<?', '?>'],
+  ['<![cdata[', ']]>'],
+  ['<!', '>'],
+];
 
 const MAX_SANITIZE_PASSES = 10;
-
-const COMMENT_PATTERN = /<!--[\s\S]*?(?:-->|$)/g;
-const SCRIPT_BLOCK_PATTERN = /<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi;
-const STYLE_BLOCK_PATTERN = /<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|$)/gi;
-const HTML_TAG_PATTERN =
-  /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\s*\/?>/g;
-const UNCLOSED_TAG_PATTERN = /<\/?[a-zA-Z!][^>]*$/g;
+const CANONICAL_OR_ANGLE_PATTERN = /<\/?(?:p|strong|em|u|ul|ol|li)>|<br>|[<>]/g;
 const BLOCK_BREAK_PATTERN = /<\/(?:p|li|div|ul|ol)\s*>|<br\s*\/?>/gi;
 const ENTITY_PATTERN = /&(?:amp|lt|gt|quot|#39|#x27|apos|nbsp);/gi;
 
-/**
- * Strips HTML comments as well as `<script>` and `<style>` blocks including
- * their inner content, repeating until nested dangerous blocks are gone.
- *
- * @param html Raw HTML fragment.
- * @returns HTML fragment with comments, scripts, and styles removed.
- */
-function stripDangerousBlocks(html: string): string {
-  let current = html;
-  for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass += 1) {
-    const next = current
-      .replace(COMMENT_PATTERN, '')
-      .replace(SCRIPT_BLOCK_PATTERN, '')
-      .replace(STYLE_BLOCK_PATTERN, '');
-    if (next === current) {
-      break;
-    }
-    current = next;
-  }
-  return current;
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
-/**
- * Normalizes a single matched HTML tag against the Kith allowlist and strips
- * every attribute from allowed tags.
- *
- * @param isClosing Whether the matched tag is a closing tag.
- * @param rawTagName Original tag name as written in the HTML.
- * @returns Canonical attribute-free tag or empty string when disallowed.
- */
-function normalizeAllowedTag(isClosing: boolean, rawTagName: string): string {
-  const lowerName = rawTagName.toLowerCase();
-  const canonicalName = TAG_ALIASES[lowerName] ?? lowerName;
+function isTagNameChar(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45;
+}
 
-  if (!ALLOWED_TAGS.has(canonicalName)) {
+function isHtmlWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+/** Scans linearly to the closing `>` using HTML5 attribute-quoting rules. */
+function findTagEnd(html: string, startIndex: number): number {
+  let quote: '' | '"' | "'" = '';
+  let expectValue = false;
+  let inUnquoted = false;
+
+  for (let i = startIndex; i < html.length; i += 1) {
+    const ch = html[i];
+    if (quote !== '') {
+      if (ch === quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '>') {
+      return i;
+    }
+    if (inUnquoted) {
+      if (isHtmlWhitespace(ch)) {
+        inUnquoted = false;
+      }
+      continue;
+    }
+    if (expectValue) {
+      if (isHtmlWhitespace(ch)) {
+        continue;
+      }
+      expectValue = false;
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else {
+        inUnquoted = true;
+      }
+      continue;
+    }
+    if (ch === '=') {
+      expectValue = true;
+    }
+  }
+  return -1;
+}
+
+/** Finds the index past the closing `</script>` or `</style>` tag. */
+function findRawBlockCloseEnd(html: string, startIndex: number, tagName: string): number {
+  const lowerHtml = html.toLowerCase();
+  const needle = `</${tagName}`;
+  let searchFrom = startIndex;
+
+  while (searchFrom < lowerHtml.length) {
+    const found = lowerHtml.indexOf(needle, searchFrom);
+    if (found === -1) {
+      return html.length;
+    }
+    const afterName = found + needle.length;
+    const nextChar = html[afterName];
+    if (nextChar === undefined || nextChar === '>' || nextChar === '/' || isHtmlWhitespace(nextChar)) {
+      const closeGt = html.indexOf('>', afterName);
+      return closeGt === -1 ? html.length : closeGt + 1;
+    }
+    searchFrom = afterName;
+  }
+  return html.length;
+}
+
+/** Skips comments, XML processing instructions, CDATA, and declarations. */
+function skipSpecialMarkup(html: string, ltIndex: number): number {
+  const probe = html.slice(ltIndex, ltIndex + 9).toLowerCase();
+  for (const [prefix, terminator] of SPECIAL_MARKUP) {
+    if (probe.startsWith(prefix)) {
+      const end = html.indexOf(terminator, ltIndex + prefix.length);
+      return end === -1 ? html.length : end + terminator.length;
+    }
+  }
+  return -1;
+}
+
+/** Normalizes a tag name against Kith's attribute-free allowlist. */
+function normalizeAllowedTag(isClosing: boolean, rawTagName: string): string {
+  const lower = rawTagName.toLowerCase();
+  const canonical = TAG_ALIASES[lower] ?? lower;
+  if (!ALLOWED_TAGS.has(canonical)) {
     return '';
   }
-
-  if (canonicalName === 'br') {
-    if (isClosing) {
-      return '';
-    }
-    return '<br>';
+  if (canonical === 'br') {
+    return isClosing ? '' : '<br>';
   }
+  return isClosing ? `</${canonical}>` : `<${canonical}>`;
+}
 
+/** Parses one HTML tag at `ltIndex`, returning its replacement and next cursor. */
+function parseTagAt(html: string, ltIndex: number): { nextIndex: number; replacement: string } | null {
+  let cursor = ltIndex + 1;
+  const isClosing = html[cursor] === '/';
   if (isClosing) {
-    return `</${canonicalName}>`;
+    cursor += 1;
   }
-  return `<${canonicalName}>`;
+  if (cursor >= html.length || !isAsciiLetter(html.charCodeAt(cursor))) {
+    return null;
+  }
+  const nameStart = cursor;
+  while (cursor < html.length && isTagNameChar(html.charCodeAt(cursor))) {
+    cursor += 1;
+  }
+  const boundaryChar = html[cursor];
+  if (boundaryChar !== undefined && boundaryChar !== '>' && boundaryChar !== '/' && !isHtmlWhitespace(boundaryChar)) {
+    return null;
+  }
+
+  const tagName = html.slice(nameStart, cursor);
+  const tagEnd = findTagEnd(html, cursor);
+  if (tagEnd === -1) {
+    return { nextIndex: html.length, replacement: '' };
+  }
+  const lowerName = tagName.toLowerCase();
+  if (!isClosing && (lowerName === 'script' || lowerName === 'style')) {
+    return { nextIndex: findRawBlockCloseEnd(html, tagEnd + 1, lowerName), replacement: '' };
+  }
+  return { nextIndex: tagEnd + 1, replacement: normalizeAllowedTag(isClosing, tagName) };
 }
 
-/**
- * Runs one pass of comment/script/style removal and strict allowlist filtering.
- *
- * @param html Candidate HTML string.
- * @returns Single-pass sanitized HTML string.
- */
+/** Runs one linear-time stripping and allowlist-normalization pass. */
 function runSanitizePass(html: string): string {
-  const withoutBlocks = stripDangerousBlocks(html);
-  const filtered = withoutBlocks.replace(
-    HTML_TAG_PATTERN,
-    (_fullMatch: string, slash: string, tagName: string): string => {
-      return normalizeAllowedTag(slash === '/', tagName);
-    },
-  );
-  return filtered.replace(UNCLOSED_TAG_PATTERN, '');
+  let output = '';
+  let index = 0;
+  while (index < html.length) {
+    const lt = html.indexOf('<', index);
+    if (lt === -1) {
+      return output + html.slice(index);
+    }
+    output += html.slice(index, lt);
+    const specialEnd = skipSpecialMarkup(html, lt);
+    if (specialEnd !== -1) {
+      index = specialEnd;
+      continue;
+    }
+    const parsedTag = parseTagAt(html, lt);
+    if (parsedTag !== null) {
+      output += parsedTag.replacement;
+      index = parsedTag.nextIndex;
+      continue;
+    }
+    output += '<';
+    index = lt + 1;
+  }
+  return output;
+}
+
+/** Fail-closed backstop: escapes every `<` or `>` outside canonical tags. */
+function escapeResidualAngles(html: string): string {
+  return html.replace(CANONICAL_OR_ANGLE_PATTERN, (token: string): string => {
+    if (token === '<') {
+      return '&lt;';
+    }
+    if (token === '>') {
+      return '&gt;';
+    }
+    return token;
+  });
 }
 
 /**
- * Sanitizes rich-text note HTML against Kith's strict allowlist (`p`,
- * `strong`, `b`, `em`, `i`, `u`, `ul`, `ol`, `li`, `br`). Normalizes `<b>` to
- * `<strong>` and `<i>` to `<em>`, removes all attributes, comments, scripts,
- * and styles, and strips disallowed tags while preserving safe text.
+ * Sanitizes rich-text note HTML against Kith's strict allowlist (`p`, `strong`,
+ * `b`, `em`, `i`, `u`, `ul`, `ol`, `li`, `br`) and escapes residual `<`/`>`.
  *
  * @param rawHtml Untrusted HTML produced by an editor or external input.
  * @returns Sanitized HTML safe for rendering via dangerouslySetInnerHTML.
@@ -123,7 +207,6 @@ export function sanitizeNoteHtml(rawHtml: string): string {
   if (rawHtml.length === 0) {
     return '';
   }
-
   let current = rawHtml;
   for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass += 1) {
     const next = runSanitizePass(current);
@@ -132,13 +215,11 @@ export function sanitizeNoteHtml(rawHtml: string): string {
     }
     current = next;
   }
-
-  return current;
+  return escapeResidualAngles(current);
 }
 
 /**
- * Extracts normalized plain text from sanitized note HTML for search indexing
- * and empty-note checks.
+ * Extracts normalized plain text from sanitized note HTML for search indexing.
  *
  * @param sanitizedHtml Sanitized note HTML string.
  * @returns Plain text with decoded entities and collapsed whitespace.
@@ -147,16 +228,11 @@ export function htmlToPlainText(sanitizedHtml: string): string {
   if (sanitizedHtml.length === 0) {
     return '';
   }
-
   const withSpacing = sanitizedHtml.replace(BLOCK_BREAK_PATTERN, ' ');
   const withoutTags = withSpacing.replace(/<[^>]*>/g, '');
-  const decoded = withoutTags.replace(
-    ENTITY_PATTERN,
-    (entity: string): string => {
-      return HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity;
-    },
-  );
-
+  const decoded = withoutTags.replace(ENTITY_PATTERN, (entity: string): string => {
+    return HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity;
+  });
   return decoded.replace(/\s+/g, ' ').trim();
 }
 

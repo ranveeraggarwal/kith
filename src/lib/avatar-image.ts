@@ -6,8 +6,13 @@
 /** Maximum square edge length in pixels for resized uploaded avatars. */
 export const MAX_AVATAR_SIZE_PX = 256;
 
+/** Maximum raw input image file size (10 MB) accepted before client resize. */
+export const MAX_AVATAR_INPUT_BYTES = 10 * 1024 * 1024;
+
 const AVATAR_ENCODE_QUALITY = 0.85;
+const JPEG_FALLBACK_BACKGROUND = '#FAF7F2';
 const ALPHANUMERIC_CHAR_PATTERN = /[\p{L}\p{N}]/u;
+const EMOJI_CHAR_PATTERN = /\p{Extended_Pictographic}/u;
 
 /** Accessible background and foreground color pair for initials avatars. */
 export interface AvatarPaletteSwatch {
@@ -15,10 +20,7 @@ export interface AvatarPaletteSwatch {
   foreground: string;
 }
 
-/**
- * Curated 6-swatch warm journal palette (Terracotta, Sage, Ochre, Slate,
- * Plum, Siena) meeting WCAG AA/AAA foreground contrast.
- */
+/** Curated 6-swatch warm journal palette meeting WCAG AA/AAA contrast. */
 const AVATAR_PALETTE: readonly AvatarPaletteSwatch[] = [
   { background: '#F2D8CF', foreground: '#7A2E1B' }, // Terracotta
   { background: '#D8E6DC', foreground: '#234B32' }, // Sage
@@ -28,72 +30,87 @@ const AVATAR_PALETTE: readonly AvatarPaletteSwatch[] = [
   { background: '#EEDCC9', foreground: '#6C3A16' }, // Siena
 ];
 
-/**
- * Extracts the first alphanumeric character from a text string, if present.
- *
- * @param text Input string to scan.
- * @returns First alphanumeric character or empty string.
- */
 function findFirstAlphanumeric(text: string): string {
   const match = ALPHANUMERIC_CHAR_PATTERN.exec(text.trim());
-  if (match === null) {
-    return '';
-  }
-  return match[0];
+  return match === null ? '' : match[0];
 }
 
-/**
- * Loads an uploaded image File into an HTMLImageElement using an object URL.
- *
- * @param file User-selected image file.
- * @returns Loaded HTMLImageElement with natural dimensions populated.
- */
 function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const image = new Image();
-
     image.onload = () => {
       URL.revokeObjectURL(objectUrl);
       resolve(image);
     };
-
     image.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('Failed to decode avatar image file.'));
+      reject(new Error('We could not read that image file. Please try another photo.'));
     };
-
     image.src = objectUrl;
   });
 }
 
-/**
- * Encodes an HTMLCanvasElement to a Blob with the requested MIME type.
- *
- * @param canvas Rendered square avatar canvas.
- * @param mimeType Desired output MIME type.
- * @param quality Lossy encoding quality between 0 and 1.
- * @returns Encoded Blob, or null if the browser declined encoding.
- */
 function encodeCanvasToBlob(
   canvas: HTMLCanvasElement,
   mimeType: string,
   quality: number,
 ): Promise<Blob | null> {
   return new Promise((resolve) => {
-    canvas.toBlob(
-      (blob: Blob | null) => {
-        resolve(blob);
-      },
-      mimeType,
-      quality,
-    );
+    canvas.toBlob((blob: Blob | null) => resolve(blob), mimeType, quality);
   });
+}
+
+function drawCroppedSquareCanvas(
+  image: HTMLImageElement,
+  fillBackground: string | null,
+): HTMLCanvasElement {
+  const sourceSize = Math.min(image.naturalWidth, image.naturalHeight);
+  if (sourceSize <= 0) {
+    throw new Error('Avatar image has invalid zero dimensions.');
+  }
+  const sourceX = Math.floor((image.naturalWidth - sourceSize) / 2);
+  const sourceY = Math.floor((image.naturalHeight - sourceSize) / 2);
+  const targetSize = Math.min(sourceSize, MAX_AVATAR_SIZE_PX);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+
+  const context = canvas.getContext('2d');
+  if (context === null) {
+    throw new Error('Failed to initialize 2D canvas context for avatar resize.');
+  }
+  if (fillBackground !== null) {
+    context.fillStyle = fillBackground;
+    context.fillRect(0, 0, targetSize, targetSize);
+  }
+  context.drawImage(
+    image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, targetSize, targetSize,
+  );
+  return canvas;
+}
+
+async function encodeAvatarImage(
+  image: HTMLImageElement,
+): Promise<{ blob: Blob; mimeType: string }> {
+  const webpCanvas = drawCroppedSquareCanvas(image, null);
+  const webpBlob = await encodeCanvasToBlob(webpCanvas, 'image/webp', AVATAR_ENCODE_QUALITY);
+  if (webpBlob !== null && webpBlob.type === 'image/webp') {
+    return { blob: webpBlob, mimeType: 'image/webp' };
+  }
+
+  const jpegCanvas = drawCroppedSquareCanvas(image, JPEG_FALLBACK_BACKGROUND);
+  const jpegBlob = await encodeCanvasToBlob(jpegCanvas, 'image/jpeg', AVATAR_ENCODE_QUALITY);
+  if (jpegBlob !== null) {
+    return { blob: jpegBlob, mimeType: jpegBlob.type || 'image/jpeg' };
+  }
+  throw new Error('Failed to encode resized avatar image.');
 }
 
 /**
  * Computes 1-2 uppercase initials from a friend's first name and optional
- * last name or context tag.
+ * last name or context tag without splitting Unicode surrogate pairs.
  *
  * @param firstName Required friend first name.
  * @param lastNameOrTag Optional last name or disambiguating context tag.
@@ -104,16 +121,16 @@ export function getFriendInitials(
   lastNameOrTag: string | null,
 ): string {
   const trimmedFirst = firstName.trim();
-  const firstChar = findFirstAlphanumeric(trimmedFirst) || trimmedFirst.charAt(0);
-  const secondChar = lastNameOrTag !== null
-    ? findFirstAlphanumeric(lastNameOrTag)
-    : '';
+  const firstFallback = Array.from(trimmedFirst)[0] ?? '';
+  const firstChar = findFirstAlphanumeric(trimmedFirst) || firstFallback;
+
+  const trimmedTag = lastNameOrTag !== null ? lastNameOrTag.trim() : '';
+  const tagFirstCodePoint = Array.from(trimmedTag)[0] ?? '';
+  const tagFallback = EMOJI_CHAR_PATTERN.test(tagFirstCodePoint) ? tagFirstCodePoint : '';
+  const secondChar = trimmedTag.length > 0 ? findFirstAlphanumeric(trimmedTag) || tagFallback : '';
 
   const combined = `${firstChar}${secondChar}`.toUpperCase();
-  if (combined.length === 0) {
-    return '?';
-  }
-  return combined;
+  return combined.length === 0 ? '?' : combined;
 }
 
 /**
@@ -129,15 +146,14 @@ export function getAvatarSwatch(friendId: string): AvatarPaletteSwatch {
     hash ^= friendId.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
-
   const paletteIndex = (hash >>> 0) % AVATAR_PALETTE.length;
   return { ...AVATAR_PALETTE[paletteIndex] };
 }
 
 /**
- * Center-crops and resizes an uploaded image file on an HTML5 canvas to at
- * most `256 x 256` pixels, encoding as `image/webp` at 0.85 quality with an
- * automatic `image/jpeg` fallback.
+ * Validates, center-crops, and resizes an uploaded image file on an HTML5
+ * canvas to at most `256 x 256` pixels, encoding as `image/webp` at 0.85
+ * quality with an automatic warm-paper `image/jpeg` fallback.
  *
  * @param file User-selected image file.
  * @returns Resized image Blob and its resolved MIME type.
@@ -145,60 +161,17 @@ export function getAvatarSwatch(friendId: string): AvatarPaletteSwatch {
 export async function resizeAvatarImage(
   file: File,
 ): Promise<{ blob: Blob; mimeType: string }> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file (JPG, PNG, or WebP).');
+  }
+  if (file.size > MAX_AVATAR_INPUT_BYTES) {
+    throw new Error('Please choose an image smaller than 10 MB.');
+  }
   if (typeof document === 'undefined') {
     throw new Error('Avatar resizing requires a browser DOM environment.');
   }
-
   const image = await loadImageFromFile(file);
-  const sourceSize = Math.min(image.naturalWidth, image.naturalHeight);
-  if (sourceSize <= 0) {
-    throw new Error('Avatar image has invalid zero dimensions.');
-  }
-
-  const sourceX = Math.floor((image.naturalWidth - sourceSize) / 2);
-  const sourceY = Math.floor((image.naturalHeight - sourceSize) / 2);
-  const targetSize = Math.min(sourceSize, MAX_AVATAR_SIZE_PX);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = targetSize;
-  canvas.height = targetSize;
-
-  const context = canvas.getContext('2d');
-  if (context === null) {
-    throw new Error('Failed to initialize 2D canvas context for avatar resize.');
-  }
-
-  context.drawImage(
-    image,
-    sourceX,
-    sourceY,
-    sourceSize,
-    sourceSize,
-    0,
-    0,
-    targetSize,
-    targetSize,
-  );
-
-  const webpBlob = await encodeCanvasToBlob(
-    canvas,
-    'image/webp',
-    AVATAR_ENCODE_QUALITY,
-  );
-  if (webpBlob !== null && webpBlob.type === 'image/webp') {
-    return { blob: webpBlob, mimeType: 'image/webp' };
-  }
-
-  const jpegBlob = await encodeCanvasToBlob(
-    canvas,
-    'image/jpeg',
-    AVATAR_ENCODE_QUALITY,
-  );
-  if (jpegBlob !== null) {
-    return { blob: jpegBlob, mimeType: jpegBlob.type || 'image/jpeg' };
-  }
-
-  throw new Error('Failed to encode resized avatar image.');
+  return encodeAvatarImage(image);
 }
 
 /**
@@ -219,15 +192,12 @@ export async function blobToDataUrl(blob: Blob): Promise<string> {
           reject(new Error('FileReader did not produce a Data URL string.'));
         }
       };
-      reader.onerror = () => {
-        reject(new Error('Failed to read Blob as a Data URL.'));
-      };
+      reader.onerror = () => reject(new Error('Failed to read Blob as a Data URL.'));
       reader.readAsDataURL(blob);
     });
   }
 
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let index = 0; index < bytes.length; index += 1) {
     binary += String.fromCharCode(bytes[index]);

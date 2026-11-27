@@ -241,6 +241,18 @@ describe('filterFriends', () => {
     expect(results[0].matchedSnippet).toContain('bakery');
     expect(results[0].matchedSnippet).not.toContain('\n');
   });
+
+  it('normalizes multi-space queries and matches combined firstName + lastNameOrTag', () => {
+    const combined = filterFriends(enriched, notes, 'Maya   Design');
+    expect(combined).toHaveLength(1);
+    expect(combined[0].id).toBe('maya');
+    expect(combined[0].matchedSnippet).toBeNull();
+
+    const spacedNote = filterFriends(enriched, notes, 'oat   cortados');
+    expect(spacedNote).toHaveLength(1);
+    expect(spacedNote[0].id).toBe('devon');
+    expect(spacedNote[0].matchedSnippet).toContain('oat cortados');
+  });
 });
 
 describe('sortNotesChronologically', () => {
@@ -282,5 +294,25 @@ describe('sortNotesChronologically', () => {
       'same-day-second',
     ]);
     expect(notes[0].id).toBe('early');
+  });
+
+  it('orders same-day timestamps accurately across differing timezone offsets', () => {
+    const offsetNotes: Note[] = [
+      makeNote({
+        id: 'earlier-utc',
+        friendId: 'maya',
+        noteDate: '2026-11-27',
+        createdAt: '2026-11-27T17:00:00.000Z',
+      }),
+      makeNote({
+        id: 'later-pst',
+        friendId: 'maya',
+        noteDate: '2026-11-27',
+        createdAt: '2026-11-27T10:00:00-08:00',
+      }),
+    ];
+
+    const desc = sortNotesChronologically(offsetNotes, 'desc');
+    expect(desc.map((note) => note.id)).toEqual(['later-pst', 'earlier-utc']);
   });
 });

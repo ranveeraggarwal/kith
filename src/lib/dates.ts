@@ -15,14 +15,13 @@ const NOTE_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
 });
 
 /**
- * Parses a YYYY-MM-DD string into numeric calendar components if valid.
+ * Parses and validates a YYYY-MM-DD calendar date into a UTC midnight Date.
+ * Rejects impossible calendar dates such as 2026-02-30 or 2026-13-01.
  *
  * @param value Candidate calendar date string.
- * @returns Parsed year, month (1-12), and day (1-31), or null if invalid.
+ * @returns UTC midnight Date instance, or null when invalid.
  */
-function parseIsoDateParts(
-  value: string,
-): { year: number; month: number; day: number } | null {
+function parseIsoDateToUtcDate(value: string): Date | null {
   const match = ISO_DATE_PATTERN.exec(value);
   if (match === null) {
     return null;
@@ -31,52 +30,35 @@ function parseIsoDateParts(
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-
   if (month < 1 || month > 12 || day < 1 || day > 31) {
     return null;
   }
 
-  const probe = new Date(0);
-  probe.setUTCFullYear(year, month - 1, day);
-  probe.setUTCHours(0, 0, 0, 0);
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, month - 1, day);
+  utcDate.setUTCHours(0, 0, 0, 0);
 
   if (
-    probe.getUTCFullYear() !== year ||
-    probe.getUTCMonth() !== month - 1 ||
-    probe.getUTCDate() !== day
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
   ) {
     return null;
   }
 
-  return { year, month, day };
+  return utcDate;
 }
 
-/**
- * Converts a validated YYYY-MM-DD date string into a UTC midnight timestamp.
- *
- * @param isoDate Calendar date in YYYY-MM-DD format.
- * @returns Milliseconds since the Unix epoch at UTC midnight.
- */
+/** Converts a validated YYYY-MM-DD date string into a UTC midnight timestamp. */
 function parseIsoDateToUtcMs(isoDate: string): number {
-  const parts = parseIsoDateParts(isoDate);
-  if (parts === null) {
+  const utcDate = parseIsoDateToUtcDate(isoDate);
+  if (utcDate === null) {
     throw new Error(`Invalid ISO calendar date: "${isoDate}".`);
   }
-
-  const date = new Date(0);
-  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
-  date.setUTCHours(0, 0, 0, 0);
-  return date.getTime();
+  return utcDate.getTime();
 }
 
-/**
- * Formats calendar components into a zero-padded YYYY-MM-DD string.
- *
- * @param year Full calendar year.
- * @param month Calendar month (1-12).
- * @param day Day of month (1-31).
- * @returns ISO calendar date string.
- */
+/** Formats calendar components into a zero-padded YYYY-MM-DD string. */
 function formatIsoDateParts(year: number, month: number, day: number): string {
   const paddedYear = String(year).padStart(4, '0');
   const paddedMonth = String(month).padStart(2, '0');
@@ -86,13 +68,12 @@ function formatIsoDateParts(year: number, month: number, day: number): string {
 
 /**
  * Validates whether a string is a real calendar date in YYYY-MM-DD format.
- * Rejects impossible calendar dates such as 2026-02-30 or 2026-13-01.
  *
  * @param value Candidate date string to validate.
  * @returns True when the string represents a valid YYYY-MM-DD calendar date.
  */
 export function isValidIsoDate(value: string): boolean {
-  return parseIsoDateParts(value) !== null;
+  return parseIsoDateToUtcDate(value) !== null;
 }
 
 /**
@@ -147,10 +128,7 @@ export function daysBetweenLocalDates(
   const noteUtcMs = parseIsoDateToUtcMs(noteDateIso);
   const todayUtcMs = parseIsoDateToUtcMs(todayIso);
   const dayDiff = Math.round((todayUtcMs - noteUtcMs) / MS_PER_DAY);
-  if (dayDiff === 0) {
-    return 0;
-  }
-  return dayDiff;
+  return dayDiff === 0 ? 0 : dayDiff;
 }
 
 /**
@@ -183,13 +161,9 @@ export function formatDaysSinceMet(daysSinceMet: number | null): string {
  * @returns Human-readable date string, or the raw input if invalid.
  */
 export function formatNoteDateDisplay(noteDateIso: string): string {
-  const parts = parseIsoDateParts(noteDateIso);
-  if (parts === null) {
+  const utcDate = parseIsoDateToUtcDate(noteDateIso);
+  if (utcDate === null) {
     return noteDateIso;
   }
-
-  const utcDate = new Date(0);
-  utcDate.setUTCFullYear(parts.year, parts.month - 1, parts.day);
-  utcDate.setUTCHours(0, 0, 0, 0);
   return NOTE_DATE_FORMATTER.format(utcDate);
 }

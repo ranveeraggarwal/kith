@@ -1,11 +1,14 @@
 /**
- * @fileoverview Unit tests for note draft persistence, validation, and
- * corrupted-JSON resilience in src/lib/drafts.ts.
+ * @fileoverview Unit tests for note draft persistence, validation, bulk
+ * clearing, and restricted-storage resilience in src/lib/drafts.ts.
  */
 
 import { describe, expect, it } from 'vitest';
 
+import { isValidIsoDate } from '@/lib/dates';
 import {
+  clearAllNoteDrafts,
+  clearFriendNoteDrafts,
   clearNoteDraft,
   DRAFT_DEBOUNCE_MS,
   getDraftStorageKey,
@@ -13,10 +16,7 @@ import {
   saveNoteDraft,
 } from '@/lib/drafts';
 
-/**
- * Creates a lightweight in-memory Storage implementation for deterministic
- * Node/Vitest tests.
- */
+/** Creates an in-memory Storage implementation for deterministic tests. */
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
   return {
@@ -38,6 +38,23 @@ function createMemoryStorage(): Storage {
     setItem(key: string, value: string): void {
       store.set(key, value);
     },
+  };
+}
+
+/** Creates a Storage implementation that throws on every operation. */
+function createThrowingStorage(): Storage {
+  const fail = (): never => {
+    throw new Error('Storage access denied');
+  };
+  return {
+    get length(): number {
+      return fail();
+    },
+    clear: fail,
+    getItem: fail,
+    key: fail,
+    removeItem: fail,
+    setItem: fail,
   };
 }
 
@@ -81,13 +98,11 @@ describe('saveNoteDraft, loadNoteDraft, and clearNoteDraft', () => {
     const newDraft = loadNoteDraft('friend-1', null, storage);
     const editDraft = loadNoteDraft('friend-1', 'note-99', storage);
 
-    expect(newDraft).not.toBeNull();
     expect(newDraft?.contentHtml).toBe('<p>Walked through the botanical garden.</p>');
     expect(newDraft?.noteDate).toBe('2026-11-27');
     expect(newDraft?.isMeetup).toBe(true);
     expect(newDraft?.savedAt).toBeTruthy();
 
-    expect(editDraft).not.toBeNull();
     expect(editDraft?.isMeetup).toBe(false);
     expect(editDraft?.noteDate).toBe('2026-11-26');
   });
@@ -98,11 +113,7 @@ describe('saveNoteDraft, loadNoteDraft, and clearNoteDraft', () => {
     saveNoteDraft(
       'friend-1',
       null,
-      {
-        contentHtml: '<p>Initial text</p>',
-        noteDate: '2026-11-27',
-        isMeetup: true,
-      },
+      { contentHtml: '<p>Initial text</p>', noteDate: '2026-11-27', isMeetup: true },
       storage,
     );
     expect(loadNoteDraft('friend-1', null, storage)).not.toBeNull();
@@ -110,15 +121,27 @@ describe('saveNoteDraft, loadNoteDraft, and clearNoteDraft', () => {
     saveNoteDraft(
       'friend-1',
       null,
-      {
-        contentHtml: '<p><br></p>',
-        noteDate: '2026-11-27',
-        isMeetup: true,
-      },
+      { contentHtml: '<p><br></p>', noteDate: '2026-11-27', isMeetup: true },
       storage,
     );
     expect(loadNoteDraft('friend-1', null, storage)).toBeNull();
     expect(storage.getItem('kith:draft:friend-1:new')).toBeNull();
+  });
+
+  it('falls back to today when saving a draft with an empty or invalid noteDate', () => {
+    const storage = createMemoryStorage();
+
+    saveNoteDraft(
+      'friend-1',
+      null,
+      { contentHtml: '<p>Important thoughts</p>', noteDate: '', isMeetup: true },
+      storage,
+    );
+
+    const restored = loadNoteDraft('friend-1', null, storage);
+    expect(restored).not.toBeNull();
+    expect(restored?.contentHtml).toBe('<p>Important thoughts</p>');
+    expect(restored !== null && isValidIsoDate(restored.noteDate)).toBe(true);
   });
 
   it('ignores corrupted JSON, invalid schemas, invalid dates, and empty drafts', () => {
@@ -176,5 +199,81 @@ describe('saveNoteDraft, loadNoteDraft, and clearNoteDraft', () => {
     expect(loadNoteDraft('friend-2', null, storage)?.contentHtml).toBe(
       '<p>Stay intact</p>',
     );
+  });
+
+  it('clears all drafts for a single friend via clearFriendNoteDrafts', () => {
+    const storage = createMemoryStorage();
+    storage.setItem('kith:theme', 'dark');
+
+    saveNoteDraft(
+      'friend-1',
+      null,
+      { contentHtml: '<p>New draft</p>', noteDate: '2026-11-27', isMeetup: true },
+      storage,
+    );
+    saveNoteDraft(
+      'friend-1',
+      'note-1',
+      { contentHtml: '<p>Edit draft</p>', noteDate: '2026-11-26', isMeetup: false },
+      storage,
+    );
+    saveNoteDraft(
+      'friend-2',
+      null,
+      { contentHtml: '<p>Other friend</p>', noteDate: '2026-11-27', isMeetup: true },
+      storage,
+    );
+
+    clearFriendNoteDrafts('friend-1', storage);
+
+    expect(loadNoteDraft('friend-1', null, storage)).toBeNull();
+    expect(loadNoteDraft('friend-1', 'note-1', storage)).toBeNull();
+    expect(loadNoteDraft('friend-2', null, storage)?.contentHtml).toBe(
+      '<p>Other friend</p>',
+    );
+    expect(storage.getItem('kith:theme')).toBe('dark');
+  });
+
+  it('clears every draft across all friends via clearAllNoteDrafts without touching prefs', () => {
+    const storage = createMemoryStorage();
+    storage.setItem('kith:theme', 'light');
+    storage.setItem('kith:sort-mode', 'oldest');
+
+    saveNoteDraft(
+      'friend-1',
+      null,
+      { contentHtml: '<p>Draft 1</p>', noteDate: '2026-11-27', isMeetup: true },
+      storage,
+    );
+    saveNoteDraft(
+      'friend-2',
+      'note-5',
+      { contentHtml: '<p>Draft 2</p>', noteDate: '2026-11-25', isMeetup: true },
+      storage,
+    );
+
+    clearAllNoteDrafts(storage);
+
+    expect(loadNoteDraft('friend-1', null, storage)).toBeNull();
+    expect(loadNoteDraft('friend-2', 'note-5', storage)).toBeNull();
+    expect(storage.getItem('kith:theme')).toBe('light');
+    expect(storage.getItem('kith:sort-mode')).toBe('oldest');
+  });
+
+  it('handles throwing Storage implementations gracefully without crashing', () => {
+    const throwingStorage = createThrowingStorage();
+
+    expect(() => {
+      saveNoteDraft(
+        'friend-1',
+        null,
+        { contentHtml: '<p>Test</p>', noteDate: '2026-11-27', isMeetup: true },
+        throwingStorage,
+      );
+    }).not.toThrow();
+    expect(loadNoteDraft('friend-1', null, throwingStorage)).toBeNull();
+    expect(() => clearNoteDraft('friend-1', null, throwingStorage)).not.toThrow();
+    expect(() => clearFriendNoteDrafts('friend-1', throwingStorage)).not.toThrow();
+    expect(() => clearAllNoteDrafts(throwingStorage)).not.toThrow();
   });
 });

@@ -11,6 +11,8 @@ import {
   sanitizeNoteHtml,
 } from '@/lib/sanitize';
 
+const ALLOWLISTED_TAG_PATTERN = /<\/?(?:p|strong|em|u|ul|ol|li)>|<br>/g;
+
 describe('sanitizeNoteHtml', () => {
   it('preserves allowed formatting tags and normalizes b/i/br tags', () => {
     const raw =
@@ -31,10 +33,10 @@ describe('sanitizeNoteHtml', () => {
     expect(sanitizeNoteHtml(raw)).toBe('<p><strong>Hello</strong></p>');
   });
 
-  it('strips script and style blocks including inner content', () => {
+  it('strips script and style blocks including uppercase and spaced closing tags', () => {
     const raw =
-      '<p>Safe</p><script type="text/javascript">window.evil = 1;</script>' +
-      '<style>.body { display: none; }</style><p>End</p>';
+      '<p>Safe</p><SCRIPT type="text/javascript">window.evil = 1;</SCRIPT >' +
+      '<style/media=all>.body { display: none; }</style ><p>End</p>';
 
     expect(sanitizeNoteHtml(raw)).toBe('<p>Safe</p><p>End</p>');
   });
@@ -48,12 +50,57 @@ describe('sanitizeNoteHtml', () => {
     expect(sanitizeNoteHtml(nestedScript)).toBe('<p>Hi</p>');
   });
 
-  it('removes disallowed tags while keeping safe inner text', () => {
-    const raw =
-      '<h1>Title</h1><div class="box"><a href="javascript:alert(1)">Link</a>' +
-      '<img src="x" onerror="alert(1)"><span> notes</span></div>';
+  it('strips slash-separated XSS tags and attributes cleanly', () => {
+    expect(sanitizeNoteHtml('<img/src/onerror=alert(1)>')).toBe('');
+    expect(sanitizeNoteHtml('<details/open/ontoggle=alert(1)>')).toBe('');
+    expect(sanitizeNoteHtml('<svg/onload=alert(1)>')).toBe('');
+    expect(sanitizeNoteHtml('<iframe/src=javascript:alert(1)></iframe>')).toBe('');
+    expect(sanitizeNoteHtml('<p/onclick=alert(1)>hi</p>')).toBe('<p>hi</p>');
+  });
 
-    expect(sanitizeNoteHtml(raw)).toBe('TitleLink notes');
+  it('handles unquoted attribute quotes, XML processing instructions, and declarations', () => {
+    expect(
+      sanitizeNoteHtml('<img src=x title=a"b onerror=alert(1)><p>ok</p>'),
+    ).toBe('<p>ok</p>');
+    expect(sanitizeNoteHtml('<?xml version="1.0"?><p>hi</p>')).toBe('<p>hi</p>');
+    expect(sanitizeNoteHtml('<!DOCTYPE html><p>hi</p>')).toBe('<p>hi</p>');
+  });
+
+  it('strips TipTap-pasted strikethrough and link tags while keeping safe text', () => {
+    const raw =
+      '<h1>Title</h1><p><s>Old</s> and <a href="javascript:alert(1)">Link</a></p>' +
+      '<div class="box"><img src="x" onerror="alert(1)"><span> notes</span></div>';
+
+    expect(sanitizeNoteHtml(raw)).toBe('Title<p>Old and Link</p> notes');
+  });
+
+  it('normalizes mixed-case allowed tags and escapes residual raw angle brackets', () => {
+    expect(sanitizeNoteHtml('<P><Strong>Hi</Strong><BR/>2 < 3 and 5 > 4</P>')).toBe(
+      '<p><strong>Hi</strong><br>2 &lt; 3 and 5 &gt; 4</p>',
+    );
+  });
+
+  it('enforces the fail-closed invariant: no raw < remains outside allowlisted tags', () => {
+    const hostilePayloads = [
+      '<img/src/onerror=alert(1)>',
+      '<details/open/ontoggle=alert(1)>',
+      '<svg/onload=alert(1)>',
+      '<iframe/src=javascript:alert(1)></iframe>',
+      '<p/onclick=alert(1)>hi</p>',
+      '<img src=x title=a"b onerror=alert(1)>',
+      '<?xml version="1.0"?><p>hi</p>',
+      '<!DOCTYPE html><p>hi</p>',
+      '<<script>alert(1)</script>',
+      '<123 onclick=alert(1)>',
+      '<p>a < b > c</p>',
+    ];
+
+    for (const payload of hostilePayloads) {
+      const sanitized = sanitizeNoteHtml(payload);
+      const withoutAllowed = sanitized.replace(ALLOWLISTED_TAG_PATTERN, '');
+      expect(withoutAllowed).not.toContain('<');
+      expect(withoutAllowed).not.toContain('>');
+    }
   });
 
   it('returns empty string for empty input', () => {
