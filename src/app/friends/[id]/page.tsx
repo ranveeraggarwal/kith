@@ -6,7 +6,7 @@
 
 'use client';
 
-import { Plus } from 'lucide-react';
+import { Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import type { ReactElement } from 'react';
@@ -134,7 +134,17 @@ export default function FriendDetailPage(): ReactElement {
               {detail.loadError ??
                 'This friend may have been removed or the link is no longer valid.'}
             </p>
-            <Link id="back-to-home-link" href="/" className="btn btn-primary">
+            {detail.loadError !== null ? (
+              <button type="button" className="btn btn-primary" onClick={detail.retryLoad}>
+                <RefreshCw size={16} strokeWidth={2} aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            ) : null}
+            <Link
+              id="back-to-home-link"
+              href="/"
+              className={detail.loadError !== null ? 'btn btn-secondary' : 'btn btn-primary'}
+            >
               Back to friends
             </Link>
           </section>
@@ -180,7 +190,7 @@ export default function FriendDetailPage(): ReactElement {
         )}
       </main>
 
-      {friend !== null ? (
+      {detail.loadError === null && friend !== null ? (
         <>
           <button
             id="add-note-fab"

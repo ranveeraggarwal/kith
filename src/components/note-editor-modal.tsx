@@ -7,7 +7,7 @@
 'use client';
 
 import { X } from 'lucide-react';
-import type { FormEvent, ReactElement } from 'react';
+import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 
 import { RichTextEditor } from '@/components/rich-text-editor';
@@ -103,9 +103,14 @@ function NoteEditorForm(
     void submitNote();
   }
 
-  const modalTitle = isEditMode
-    ? `Edit note for ${friendName}`
-    : `New note for ${friendName}`;
+  function handleFormKeyDown(event: KeyboardEvent<HTMLFormElement>): void {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void submitNote();
+    }
+  }
+
+  const modalTitle = isEditMode ? `Edit note for ${friendName}` : `New note for ${friendName}`;
 
   return (
     <div
@@ -157,15 +162,13 @@ function NoteEditorForm(
           </div>
         ) : null}
 
-        <form className={styles.form} onSubmit={handleFormSubmit} noValidate>
+        <form className={styles.form} onSubmit={handleFormSubmit} onKeyDown={handleFormKeyDown} noValidate>
           <div className="field-group">
             <span className="field-label">Note</span>
             <RichTextEditor
               contentHtml={draft.fields.contentHtml}
-              onChange={(nextHtml) => draft.updateFields({ contentHtml: nextHtml })}
-              onSubmitShortcut={() => {
-                void submitNote();
-              }}
+              onChange={(nextHtml) => { draft.updateFields({ contentHtml: nextHtml }); setErrorMessage(null); }}
+              onSubmitShortcut={() => { void submitNote(); }}
               autoFocus
               disabled={isSaving}
               ariaLabel={`Note about ${friendName}`}
@@ -182,7 +185,7 @@ function NoteEditorForm(
                 type="date"
                 className="text-input"
                 value={draft.fields.noteDate}
-                onChange={(event) => draft.updateFields({ noteDate: event.target.value })}
+                onChange={(event) => { draft.updateFields({ noteDate: event.target.value }); setErrorMessage(null); }}
                 disabled={isSaving}
                 required
               />

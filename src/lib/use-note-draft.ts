@@ -107,12 +107,24 @@ export function useNoteDraft(
       return undefined;
     }
     const timerId = window.setTimeout(() => {
-      persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+      if (!skipFlushRef.current && isDirtyRef.current) {
+        persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+        isDirtyRef.current = false;
+      }
     }, DRAFT_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timerId);
     };
   }, [isDirty, friendId, noteId, fields, initialNote]);
+
+  useEffect(() => {
+    return () => {
+      if (!skipFlushRef.current && isDirtyRef.current) {
+        persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+        isDirtyRef.current = false;
+      }
+    };
+  }, [friendId, noteId, initialNote]);
 
   function updateFields(patch: Partial<NoteDraftFields>): void {
     skipFlushRef.current = false;
@@ -126,6 +138,7 @@ export function useNoteDraft(
   function flushIfDirty(): void {
     if (!skipFlushRef.current && isDirtyRef.current) {
       persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+      isDirtyRef.current = false;
     }
   }
 

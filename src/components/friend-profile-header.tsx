@@ -105,7 +105,7 @@ export function FriendProfileHeader({
             aria-label="Delete friend"
           >
             <Trash2 size={15} strokeWidth={1.9} aria-hidden="true" />
-            <span>Delete Friend</span>
+            <span>Delete</span>
           </button>
         </div>
       </section>

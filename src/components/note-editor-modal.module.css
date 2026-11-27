@@ -52,7 +52,7 @@
 }
 
 @media (min-width: 640px) {
-  .sheet {
+  :global(.modal-sheet).sheet {
     max-width: 600px;
   }
 

@@ -86,6 +86,14 @@ export function PinnedContextCard({
     void saveDraftContext();
   };
 
+  const handleBodyClick = (): void => {
+    const selection = window.getSelection();
+    if (selection !== null && selection.toString().length > 0) {
+      return;
+    }
+    handleStartEdit();
+  };
+
   if (isEditing) {
     return (
       <section
@@ -106,6 +114,9 @@ export function PinnedContextCard({
               value={draftText}
               onChange={(event) => {
                 setDraftText(event.target.value);
+                if (errorMessage !== null) {
+                  setErrorMessage(null);
+                }
               }}
               onKeyDown={handleKeyDown}
               disabled={isSaving}
@@ -185,7 +196,7 @@ export function PinnedContextCard({
         </button>
       </div>
 
-      <p className={styles.bodyText} onClick={handleStartEdit}>
+      <p className={styles.bodyText} onClick={handleBodyClick}>
         {pinnedContext}
       </p>
     </section>

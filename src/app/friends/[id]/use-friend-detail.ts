@@ -27,6 +27,7 @@ export interface UseFriendDetailResult {
   deleteError: string | null;
   isSigningOut: boolean;
   isDeleting: boolean;
+  retryLoad: () => void;
   clearDeleteError: () => void;
   handleSignOut: () => Promise<void>;
   updateCurrentFriend: (patch: Partial<UpsertFriendInput>) => Promise<void>;
@@ -48,6 +49,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
   const [friend, setFriend] = useState<Friend | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -58,7 +60,11 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     let isCancelled = false;
     async function loadDetail(): Promise<void> {
       setIsLoading(true);
+      setFriend(null);
+      setNotes([]);
       setLoadError(null);
+      setActionError(null);
+      setDeleteError(null);
       try {
         const repo = getRepository();
         const currentUser = await repo.getCurrentUser();
@@ -71,8 +77,6 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
         }
         setUser(currentUser);
         if (friendId.length === 0) {
-          setFriend(null);
-          setNotes([]);
           return;
         }
         const [loadedFriend, loadedNotes] = await Promise.all([
@@ -97,7 +101,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     return () => {
       isCancelled = true;
     };
-  }, [friendId, router]);
+  }, [friendId, router, loadAttempt]);
 
   async function handleSignOut(): Promise<void> {
     setIsSigningOut(true);
@@ -174,6 +178,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     deleteError,
     isSigningOut,
     isDeleting,
+    retryLoad: () => setLoadAttempt((attempt) => attempt + 1),
     clearDeleteError: () => setDeleteError(null),
     handleSignOut,
     updateCurrentFriend,
