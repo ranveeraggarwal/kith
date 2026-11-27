@@ -9,9 +9,15 @@ import type { Friend, FriendWithStats, Note, NoteSortOrder, SortMode } from '@/l
 
 const SNIPPET_CONTEXT_BEFORE = 32;
 const SNIPPET_MAX_LENGTH = 96;
+const COMBINING_MARKS_PATTERN = /[\u0300-\u036f]/g;
 
-function normalizeText(value: string): string {
-  return value.replace(/\s+/g, ' ').trim().toLowerCase();
+function foldSearchChars(value: string): string {
+  return value.normalize('NFD').replace(COMBINING_MARKS_PATTERN, '').toLowerCase();
+}
+
+/** Normalizes text for whitespace-, case-, and diacritic-insensitive search. */
+export function normalizeSearchText(value: string): string {
+  return foldSearchChars(value.replace(/\s+/g, ' ').trim());
 }
 
 function compareAscii(left: string, right: string): number {
@@ -47,16 +53,10 @@ function compareFriendNameAsc(left: FriendWithStats, right: FriendWithStats): nu
   if (firstDiff !== 0) {
     return firstDiff;
   }
-  return (left.lastNameOrTag ?? '').localeCompare(right.lastNameOrTag ?? '', 'en', {
-    sensitivity: 'base',
-  });
+  return (left.lastNameOrTag ?? '').localeCompare(right.lastNameOrTag ?? '', 'en', { sensitivity: 'base' });
 }
 
-function compareLastMetDates(
-  leftDate: string | null,
-  rightDate: string | null,
-  direction: 'desc' | 'asc',
-): number {
+function compareLastMetDates(leftDate: string | null, rightDate: string | null, direction: 'desc' | 'asc'): number {
   if (leftDate === rightDate) {
     return 0;
   }
@@ -66,9 +66,7 @@ function compareLastMetDates(
   if (rightDate === null) {
     return -1;
   }
-  return direction === 'desc'
-    ? compareAscii(rightDate, leftDate)
-    : compareAscii(leftDate, rightDate);
+  return direction === 'desc' ? compareAscii(rightDate, leftDate) : compareAscii(leftDate, rightDate);
 }
 
 function groupNotesByFriendId(notes: readonly Note[]): Map<string, Note[]> {
@@ -85,19 +83,19 @@ function groupNotesByFriendId(notes: readonly Note[]): Map<string, Note[]> {
 }
 
 function matchesFriendProfile(friend: FriendWithStats, normalizedQuery: string): boolean {
-  const first = normalizeText(friend.firstName);
-  const tag = normalizeText(friend.lastNameOrTag ?? '');
+  const first = normalizeSearchText(friend.firstName);
+  const tag = normalizeSearchText(friend.lastNameOrTag ?? '');
   const combinedName = tag.length > 0 ? `${first} ${tag}` : first;
   if (combinedName.includes(normalizedQuery)) {
     return true;
   }
-  return normalizeText(friend.pinnedContext).includes(normalizedQuery);
+  return normalizeSearchText(friend.pinnedContext).includes(normalizedQuery);
 }
 
 function findNewestMatchingNote(friendNotes: readonly Note[], normalizedQuery: string): Note | null {
   let newestMatch: Note | null = null;
   for (const note of friendNotes) {
-    if (!normalizeText(note.contentText).includes(normalizedQuery)) {
+    if (!normalizeSearchText(note.contentText).includes(normalizedQuery)) {
       continue;
     }
     if (newestMatch === null || compareNotes(note, newestMatch, 'desc') < 0) {
@@ -107,26 +105,31 @@ function findNewestMatchingNote(friendNotes: readonly Note[], normalizedQuery: s
   return newestMatch;
 }
 
-function findMatchBounds(text: string, query: string): { start: number; end: number } | null {
-  const lower = text.toLowerCase();
-  const lowerStart = lower.indexOf(query);
-  if (lowerStart < 0) {
+/** Finds original UTF-16 start/end bounds for a normalized query in collapsed text. */
+export function findSearchMatchBounds(text: string, normalizedQuery: string): { start: number; end: number } | null {
+  if (normalizedQuery.length === 0) {
     return null;
   }
-  if (lower.length === text.length) {
-    return { start: lowerStart, end: lowerStart + query.length };
+  const folded = foldSearchChars(text);
+  const foldedStart = folded.indexOf(normalizedQuery);
+  if (foldedStart < 0) {
+    return null;
   }
-  const lowerEnd = lowerStart + query.length;
+  const foldedEnd = foldedStart + normalizedQuery.length;
   let origStart = -1;
   let cursor = 0;
   for (let i = 0; i < text.length; i += 1) {
-    const step = text[i].toLowerCase().length;
-    if (origStart === -1 && cursor + step > lowerStart) {
+    const step = foldSearchChars(text[i]).length;
+    if (origStart === -1 && step > 0 && cursor + step > foldedStart) {
       origStart = i;
     }
     cursor += step;
-    if (cursor >= lowerEnd) {
-      return { start: origStart === -1 ? i : origStart, end: i + 1 };
+    if (cursor >= foldedEnd && origStart !== -1) {
+      let origEnd = i + 1;
+      while (origEnd < text.length && foldSearchChars(text[origEnd]).length === 0) {
+        origEnd += 1;
+      }
+      return { start: origStart, end: origEnd };
     }
   }
   return null;
@@ -134,7 +137,7 @@ function findMatchBounds(text: string, query: string): { start: number; end: num
 
 function extractMatchedSnippet(contentText: string, normalizedQuery: string): string {
   const collapsed = contentText.replace(/\s+/g, ' ').trim();
-  const bounds = findMatchBounds(collapsed, normalizedQuery);
+  const bounds = findSearchMatchBounds(collapsed, normalizedQuery);
   let start = bounds === null ? 0 : Math.max(0, bounds.start - SNIPPET_CONTEXT_BEFORE);
   if (bounds !== null && start > 0) {
     const nextSpace = collapsed.indexOf(' ', start);
@@ -181,9 +184,7 @@ export function computeFriendStats(friend: Friend, friendNotes: readonly Note[],
 /** Enriches a list of friends with computed meetup recency and note counts. */
 export function computeFriendsWithStats(friends: readonly Friend[], notes: readonly Note[], todayIso?: string): FriendWithStats[] {
   const notesByFriend = groupNotesByFriendId(notes);
-  return friends.map((friend: Friend): FriendWithStats =>
-    computeFriendStats(friend, notesByFriend.get(friend.id) ?? [], todayIso),
-  );
+  return friends.map((friend: Friend): FriendWithStats => computeFriendStats(friend, notesByFriend.get(friend.id) ?? [], todayIso));
 }
 
 /** Sorts friends according to the active sort mode without mutating input. */
@@ -214,7 +215,7 @@ export function sortFriends(friends: readonly FriendWithStats[], mode: SortMode)
 
 /** Filters friends across profile fields and note bodies with snippets. */
 export function filterFriends(friends: readonly FriendWithStats[], notes: readonly Note[], query: string): FriendWithStats[] {
-  const normalizedQuery = normalizeText(query);
+  const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) {
     return friends.map((friend: FriendWithStats): FriendWithStats => ({ ...friend, matchedSnippet: null }));
   }
@@ -227,10 +228,7 @@ export function filterFriends(friends: readonly FriendWithStats[], notes: readon
     }
     const matchedNote = findNewestMatchingNote(notesByFriend.get(friend.id) ?? [], normalizedQuery);
     if (matchedNote !== null) {
-      results.push({
-        ...friend,
-        matchedSnippet: extractMatchedSnippet(matchedNote.contentText, normalizedQuery),
-      });
+      results.push({ ...friend, matchedSnippet: extractMatchedSnippet(matchedNote.contentText, normalizedQuery) });
     }
   }
   return results;

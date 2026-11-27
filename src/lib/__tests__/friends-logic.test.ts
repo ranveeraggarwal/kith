@@ -9,6 +9,8 @@ import {
   computeFriendsWithStats,
   computeFriendStats,
   filterFriends,
+  findSearchMatchBounds,
+  normalizeSearchText,
   sortFriends,
   sortNotesChronologically,
 } from '@/lib/friends-logic';
@@ -42,19 +44,9 @@ function makeNote(
 
 describe('computeFriendStats and computeFriendsWithStats', () => {
   it('excludes isMeetup=false notes from lastMetDate while counting all notes', () => {
-    const priya = makeFriend({
-      id: 'priya-college',
-      firstName: 'Priya',
-      lastNameOrTag: 'College',
-    });
-
+    const priya = makeFriend({ id: 'priya-college', firstName: 'Priya', lastNameOrTag: 'College' });
     const notes: Note[] = [
-      makeNote({
-        id: 'n1',
-        friendId: 'priya-college',
-        noteDate: '2026-11-04',
-        isMeetup: true,
-      }),
+      makeNote({ id: 'n1', friendId: 'priya-college', noteDate: '2026-11-04', isMeetup: true }),
       makeNote({
         id: 'n2',
         friendId: 'priya-college',
@@ -62,12 +54,7 @@ describe('computeFriendStats and computeFriendsWithStats', () => {
         isMeetup: false,
         contentText: 'Gift idea: ceramic pour-over dripper',
       }),
-      makeNote({
-        id: 'n3',
-        friendId: 'other-friend',
-        noteDate: '2026-11-27',
-        isMeetup: true,
-      }),
+      makeNote({ id: 'n3', friendId: 'other-friend', noteDate: '2026-11-27', isMeetup: true }),
     ];
 
     const stats = computeFriendStats(priya, notes, '2026-11-27');
@@ -81,12 +68,7 @@ describe('computeFriendStats and computeFriendsWithStats', () => {
   it('returns null meetup fields when a friend only has non-meetup notes', () => {
     const alex = makeFriend({ id: 'alex', firstName: 'Alex' });
     const notes: Note[] = [
-      makeNote({
-        id: 'n1',
-        friendId: 'alex',
-        noteDate: '2026-11-20',
-        isMeetup: false,
-      }),
+      makeNote({ id: 'n1', friendId: 'alex', noteDate: '2026-11-20', isMeetup: false }),
     ];
 
     const [stats] = computeFriendsWithStats([alex], notes, '2026-11-27');
@@ -99,31 +81,11 @@ describe('computeFriendStats and computeFriendsWithStats', () => {
 
 describe('sortFriends', () => {
   const friends: Friend[] = [
-    makeFriend({
-      id: 'maya',
-      firstName: 'Maya',
-      createdAt: '2026-09-01T00:00:00.000Z',
-    }),
-    makeFriend({
-      id: 'devon',
-      firstName: 'Devon',
-      createdAt: '2026-09-02T00:00:00.000Z',
-    }),
-    makeFriend({
-      id: 'ben',
-      firstName: 'Ben',
-      createdAt: '2026-09-03T00:00:00.000Z',
-    }),
-    makeFriend({
-      id: 'zoe',
-      firstName: 'Zoe',
-      createdAt: '2026-11-20T00:00:00.000Z',
-    }),
-    makeFriend({
-      id: 'alex',
-      firstName: 'Alex',
-      createdAt: '2026-11-10T00:00:00.000Z',
-    }),
+    makeFriend({ id: 'maya', firstName: 'Maya', createdAt: '2026-09-01T00:00:00.000Z' }),
+    makeFriend({ id: 'devon', firstName: 'Devon', createdAt: '2026-09-02T00:00:00.000Z' }),
+    makeFriend({ id: 'ben', firstName: 'Ben', createdAt: '2026-09-03T00:00:00.000Z' }),
+    makeFriend({ id: 'zoe', firstName: 'Zoe', createdAt: '2026-11-20T00:00:00.000Z' }),
+    makeFriend({ id: 'alex', firstName: 'Alex', createdAt: '2026-11-10T00:00:00.000Z' }),
   ];
 
   const notes: Note[] = [
@@ -144,37 +106,19 @@ describe('sortFriends', () => {
 
   it('sorts by recent with non-null lastMetDate DESC, then null by createdAt DESC, tie-broken by firstName ASC', () => {
     const ordered = sortFriends(enriched, 'recent');
-    expect(ordered.map((friend) => friend.id)).toEqual([
-      'maya',
-      'ben',
-      'devon',
-      'zoe',
-      'alex',
-    ]);
+    expect(ordered.map((friend) => friend.id)).toEqual(['maya', 'ben', 'devon', 'zoe', 'alex']);
     // Input must remain unmutated.
     expect(enriched[0].id).toBe('maya');
   });
 
   it('sorts by oldest with non-null lastMetDate ASC first, then null by createdAt DESC', () => {
     const ordered = sortFriends(enriched, 'oldest');
-    expect(ordered.map((friend) => friend.id)).toEqual([
-      'ben',
-      'devon',
-      'maya',
-      'zoe',
-      'alex',
-    ]);
+    expect(ordered.map((friend) => friend.id)).toEqual(['ben', 'devon', 'maya', 'zoe', 'alex']);
   });
 
   it('sorts by notes DESC, tie-broken by lastMetDate DESC then firstName ASC', () => {
     const ordered = sortFriends(enriched, 'notes');
-    expect(ordered.map((friend) => friend.id)).toEqual([
-      'devon',
-      'maya',
-      'ben',
-      'alex',
-      'zoe',
-    ]);
+    expect(ordered.map((friend) => friend.id)).toEqual(['devon', 'maya', 'ben', 'alex', 'zoe']);
   });
 });
 
@@ -278,6 +222,42 @@ describe('filterFriends', () => {
     const snippet = emojiHit[0].matchedSnippet ?? '';
     expect(snippet).toContain('MATCH');
     expect(snippet.isWellFormed()).toBe(true);
+  });
+
+  it('folds diacritics across names, pinned context, notes, and match bounds', () => {
+    expect(normalizeSearchText('  Élise   du  Café  ')).toBe('elise du cafe');
+    expect(normalizeSearchText('İstanbul')).toBe('istanbul');
+    expect(normalizeSearchText('E\u0301lise')).toBe('elise');
+
+    const intlFriends = computeFriendsWithStats(
+      [
+        makeFriend({ id: 'elise', firstName: 'Élise', pinnedContext: 'Lives in Montréal' }),
+        makeFriend({ id: 'deniz', firstName: 'Deniz', lastNameOrTag: 'İstanbul' }),
+      ],
+      [],
+      '2026-11-27',
+    );
+    const intlNotes: Note[] = [
+      makeNote({
+        id: 'n-cafe',
+        friendId: 'deniz',
+        noteDate: '2026-11-25',
+        contentText: `${'x'.repeat(50)} Met E\u0301lise at the café near Beyoğlu ${'y'.repeat(80)}`,
+      }),
+    ];
+
+    expect(filterFriends(intlFriends, intlNotes, 'elise').map((f) => f.id)).toEqual([
+      'elise',
+      'deniz',
+    ]);
+    expect(filterFriends(intlFriends, intlNotes, 'elise')[0].matchedSnippet).toBeNull();
+    expect(filterFriends(intlFriends, intlNotes, 'elise')[1].matchedSnippet).toContain('E\u0301lise');
+    expect(filterFriends(intlFriends, intlNotes, 'istanbul').map((f) => f.id)).toEqual(['deniz']);
+    expect(filterFriends(intlFriends, intlNotes, 'montreal').map((f) => f.id)).toEqual(['elise']);
+    expect(filterFriends(intlFriends, intlNotes, 'beyoglu')[0].matchedSnippet).toContain('Beyoğlu');
+
+    const decomposedBounds = findSearchMatchBounds('E\u0301lise', 'e');
+    expect(decomposedBounds).toEqual({ start: 0, end: 2 });
   });
 });
 
