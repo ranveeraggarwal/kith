@@ -15,6 +15,7 @@ import type { FriendRow, NoteRow } from '@/lib/data/repo-helpers';
 import type { KithRepository, MagicLinkResult } from '@/lib/data/repository';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { getSupabaseCredentials } from '@/lib/supabase/config';
 import type { Friend, Note, SessionUser, UpsertFriendInput, UpsertNoteInput } from '@/lib/types';
 
 const FRIEND_COLUMNS =
@@ -40,11 +41,13 @@ export class SupabaseRepository implements KithRepository {
   }
 
   private async removeAvatarBestEffort(avatarUrl: string | null, userId: string): Promise<void> {
-    const path = extractAvatarStoragePath(avatarUrl, userId);
-    if (path === null) {
-      return;
-    }
     try {
+      const credentials = getSupabaseCredentials();
+      const expectedOrigin = credentials !== null ? new URL(credentials.url).origin : undefined;
+      const path = extractAvatarStoragePath(avatarUrl, userId, expectedOrigin);
+      if (path === null) {
+        return;
+      }
       await this.getClient().storage.from('avatars').remove([path]);
     } catch {
       // Best-effort Storage cleanup should never fail profile mutations.
@@ -120,6 +123,9 @@ export class SupabaseRepository implements KithRepository {
       .from('notes').select(NOTE_COLUMNS).eq('friend_id', friendId)
       .order('note_date', { ascending: false }).order('created_at', { ascending: false })
       .overrideTypes<NoteRow[], { merge: false }>();
+    if (error?.code === '22P02') {
+      return [];
+    }
     requireOk(error);
     return (data ?? []).map(mapNoteRow);
   }

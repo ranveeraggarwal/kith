@@ -5,6 +5,7 @@
 
 const ASCII_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 const ENCODED_CONTROL_PATTERN = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
+const ENCODED_BACKSLASH_PATTERN = /%5c/i;
 
 /**
  * Validates that a post-login redirect candidate resolves strictly to the same
@@ -27,13 +28,17 @@ export function resolveSafeNextPath(
   if (
     candidate.includes('\\') ||
     ASCII_CONTROL_PATTERN.test(candidate) ||
-    ENCODED_CONTROL_PATTERN.test(candidate)
+    ENCODED_CONTROL_PATTERN.test(candidate) ||
+    ENCODED_BACKSLASH_PATTERN.test(candidate)
   ) {
     return '/';
   }
 
   try {
     const baseUrl = new URL(origin);
+    if (baseUrl.protocol !== 'http:' && baseUrl.protocol !== 'https:') {
+      return '/';
+    }
     const resolved = new URL(candidate, baseUrl);
     if (resolved.origin !== baseUrl.origin || resolved.pathname.startsWith('//')) {
       return '/';

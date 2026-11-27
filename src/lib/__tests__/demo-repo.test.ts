@@ -4,13 +4,33 @@
  * src/lib/data/demo-repo.ts and src/lib/data/repo-helpers.ts.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DemoRepository } from '@/lib/data/demo-repo';
-import { extractAvatarStoragePath } from '@/lib/data/repo-helpers';
+import { extractAvatarStoragePath, isValidEmailAddress } from '@/lib/data/repo-helpers';
+import { SupabaseRepository } from '@/lib/data/supabase-repo';
 import { getTodayLocalIso } from '@/lib/dates';
 import { loadNoteDraft, saveNoteDraft } from '@/lib/drafts';
 import { computeFriendStats } from '@/lib/friends-logic';
+
+function createInvalidUuidClientStub(): Record<string, unknown> {
+  const queryResult = Promise.resolve({
+    data: null,
+    error: { code: '22P02', message: 'invalid input syntax for type uuid: "not-a-uuid"' },
+  });
+  const chain = {
+    select: () => chain,
+    eq: () => chain,
+    order: () => chain,
+    maybeSingle: () => chain,
+    overrideTypes: () => queryResult,
+  };
+  return { from: () => chain };
+}
+
+vi.mock('@/lib/supabase/client', () => ({
+  createSupabaseBrowserClient: () => createInvalidUuidClientStub(),
+}));
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -183,17 +203,89 @@ describe('DemoRepository friend & note CRUD and resilience', () => {
     expect(await repo.listFriends()).toHaveLength(4);
     expect((await repo.listAllNotes()).every((n) => n.id !== 'bad-note')).toBe(true);
   });
+  it('enforces validated MIME in uploadAvatar, purges drafts on deleteNote, and falls back on full storage', async () => {
+    const repo = new DemoRepository();
+    const htmlBlob = new Blob(['<script>alert(1)</script>'], { type: 'text/html' });
+    await expect(repo.uploadAvatar(htmlBlob, 'image/png')).rejects.toThrow('does not match');
+
+    const untypedBlob = new Blob(['fakebytes']);
+    const dataUrl = await repo.uploadAvatar(untypedBlob, 'image/webp');
+    expect(dataUrl.startsWith('data:image/webp;base64,')).toBe(true);
+
+    const created = await repo.createFriend({ firstName: 'Nadia' });
+    const note = await repo.createNote({
+      friendId: created.id,
+      contentHtml: '<p>Tea catch-up</p>',
+      noteDate: '2026-11-27',
+      isMeetup: true,
+    });
+    saveNoteDraft(
+      created.id,
+      note.id,
+      { contentHtml: '<p>Edited draft</p>', noteDate: '2026-11-27', isMeetup: true },
+      memoryStorage,
+    );
+    await repo.deleteNote(note.id);
+    expect(loadNoteDraft(created.id, note.id, memoryStorage)).toBeNull();
+
+    const quotaStorage: Storage = {
+      ...createMemoryStorage(),
+      setItem(): void {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: quotaStorage },
+      configurable: true,
+      writable: true,
+    });
+    expect(await repo.listFriends()).toHaveLength(4);
+  });
 });
 
-describe('extractAvatarStoragePath', () => {
-  it('extracts only storage paths scoped to the owning user folder', () => {
-    const ownUrl =
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/avatar.webp';
-    const otherUrl =
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-2/avatar.webp';
+describe('repo-helpers security and validation', () => {
+  it('validates email addresses linearly without ReDoS and rejects consecutive dots', () => {
+    expect(isValidEmailAddress('friend@example.com')).toBe(true);
+    expect(isValidEmailAddress('a@b..c')).toBe(false);
 
-    expect(extractAvatarStoragePath(ownUrl, 'user-1')).toBe('user-1/avatar.webp');
-    expect(extractAvatarStoragePath(otherUrl, 'user-1')).toBeNull();
-    expect(extractAvatarStoragePath('data:image/webp;base64,AAA', 'user-1')).toBeNull();
+    const adversarial = `a@${'.'.repeat(40000)}@`;
+    const startMs = performance.now();
+    expect(isValidEmailAddress(adversarial)).toBe(false);
+    expect(performance.now() - startMs).toBeLessThan(10);
+  });
+
+  it('extracts only strict same-origin user-scoped avatar storage paths', () => {
+    const origin = 'https://proj.supabase.co';
+    const ownUrl = `${origin}/storage/v1/object/public/avatars/user-1/avatar.webp`;
+    expect(extractAvatarStoragePath(ownUrl, 'user-1', origin)).toBe('user-1/avatar.webp');
+
+    const rejectedUrls = [
+      'https://evil.com/storage/v1/object/public/avatars/user-1/avatar.webp',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-2/avatar.webp',
+      'javascript://x/storage/v1/object/public/avatars/user-1/avatar.webp',
+      'file:///storage/v1/object/public/avatars/user-1/avatar.webp',
+      'https://proj.supabase.co/other/storage/v1/object/public/avatars/user-1/avatar.webp',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/%252e%252e/user-2/pic.webp',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/sub/dir/pic.webp',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/pic%00.webp',
+      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/a%5cb.webp',
+      'data:image/webp;base64,AAA',
+    ];
+    for (const candidate of rejectedUrls) {
+      expect(extractAvatarStoragePath(candidate, 'user-1', origin)).toBeNull();
+    }
+  });
+});
+
+describe('SupabaseRepository invalid UUID handling', () => {
+  it('resolves Promise.all([getFriendById, listNotesForFriend]) to [null, []] on Postgres 22P02', async () => {
+    const repo = new SupabaseRepository();
+    const result = await Promise.all([
+      repo.getFriendById('not-a-uuid'),
+      repo.listNotesForFriend('not-a-uuid'),
+    ]);
+
+    expect(result).toEqual([null, []]);
   });
 });

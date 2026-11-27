@@ -5,36 +5,19 @@
 
 import { blobToDataUrl } from '@/lib/avatar-image';
 import {
-  buildSeedFriends,
-  buildSeedNotes,
-  DEMO_USER_ID,
-  getDemoStorage,
-  isFriend,
-  isNote,
-  isSessionUser,
-  readDemoArray,
-  writeDemoJson,
+  buildSeedFriends, buildSeedNotes, DEMO_USER_ID, getDemoStorage,
+  isFriend, isNote, isSessionUser, readDemoArray, writeDemoJson,
 } from '@/lib/data/demo-seed';
 import {
-  assertAllowedAvatarUpload,
-  assertNonEmptyNoteContent,
-  assertValidNoteDate,
-  generateId,
-  normalizeTag,
-  normalizeValidEmail,
+  assertAllowedAvatarUpload, assertNonEmptyNoteContent, assertValidNoteDate,
+  generateId, normalizeTag, normalizeValidEmail,
 } from '@/lib/data/repo-helpers';
 import type { KithRepository, MagicLinkResult } from '@/lib/data/repository';
 import { getTodayLocalIso } from '@/lib/dates';
-import { clearFriendNoteDrafts } from '@/lib/drafts';
+import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
 import { sortNotesChronologically } from '@/lib/friends-logic';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
-import type {
-  Friend,
-  Note,
-  SessionUser,
-  UpsertFriendInput,
-  UpsertNoteInput,
-} from '@/lib/types';
+import type { Friend, Note, SessionUser, UpsertFriendInput, UpsertNoteInput } from '@/lib/types';
 
 const SESSION_KEY = 'kith:demo:session';
 const FRIENDS_KEY = 'kith:demo:friends';
@@ -53,8 +36,12 @@ export class DemoRepository implements KithRepository {
     const todayIso = getTodayLocalIso();
     const friends = buildSeedFriends(todayIso);
     const notes = buildSeedNotes(todayIso);
-    writeDemoJson(FRIENDS_KEY, friends);
-    writeDemoJson(NOTES_KEY, notes);
+    try {
+      writeDemoJson(FRIENDS_KEY, friends);
+      writeDemoJson(NOTES_KEY, notes);
+    } catch {
+      // Fall back to in-memory seed data on read paths when storage is full.
+    }
     return { friends, notes };
   }
 
@@ -178,8 +165,15 @@ export class DemoRepository implements KithRepository {
 
   /** Validates and converts a resized avatar image Blob into a Data URL. */
   async uploadAvatar(fileBlob: Blob, mimeType: string): Promise<string> {
-    assertAllowedAvatarUpload(fileBlob, mimeType);
-    return blobToDataUrl(fileBlob);
+    const safeMime = assertAllowedAvatarUpload(fileBlob, mimeType);
+    const rawBlobMime = fileBlob.type.trim().toLowerCase();
+    const normalizedBlobMime = rawBlobMime === 'image/jpg' ? 'image/jpeg' : rawBlobMime;
+    if (normalizedBlobMime.length > 0 && normalizedBlobMime !== safeMime) {
+      throw new Error('Avatar image format does not match the uploaded file type.');
+    }
+    const typedBlob =
+      fileBlob.type === safeMime ? fileBlob : new Blob([fileBlob], { type: safeMime });
+    return blobToDataUrl(typedBlob);
   }
 
   /** Creates a validated, sanitized rich-text note in `localStorage`. */
@@ -210,10 +204,7 @@ export class DemoRepository implements KithRepository {
   }
 
   /** Updates an existing note in `localStorage` and re-sanitizes HTML. */
-  async updateNote(
-    noteId: string,
-    input: Partial<Omit<UpsertNoteInput, 'friendId'>>,
-  ): Promise<Note> {
+  async updateNote(noteId: string, input: Partial<Omit<UpsertNoteInput, 'friendId'>>): Promise<Note> {
     const { notes } = this.ensureSeeded();
     const index = notes.findIndex((note) => note.id === noteId);
     if (index === -1) {
@@ -241,9 +232,13 @@ export class DemoRepository implements KithRepository {
     return updated;
   }
 
-  /** Deletes a note by ID from `localStorage`. */
+  /** Deletes a note by ID from `localStorage` and clears any saved draft for it. */
   async deleteNote(noteId: string): Promise<void> {
     const { notes } = this.ensureSeeded();
+    const target = notes.find((note) => note.id === noteId);
     writeDemoJson(NOTES_KEY, notes.filter((note) => note.id !== noteId));
+    if (target !== undefined) {
+      clearNoteDraft(target.friendId, noteId);
+    }
   }
 }

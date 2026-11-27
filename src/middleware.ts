@@ -32,6 +32,31 @@ function buildRedirectWithCookies(
   return redirectResponse;
 }
 
+/** Creates a cookie-bridged Supabase SSR client for middleware session refresh. */
+function createMiddlewareSupabaseClient(
+  request: NextRequest,
+  credentials: { url: string; anonKey: string },
+  onResponseUpdate: (nextResponse: NextResponse) => void,
+): ReturnType<typeof createServerClient> {
+  return createServerClient(credentials.url, credentials.anonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet: CookieToSet[]) {
+        for (const cookie of cookiesToSet) {
+          request.cookies.set(cookie.name, cookie.value);
+        }
+        const updatedResponse = NextResponse.next({ request });
+        for (const cookie of cookiesToSet) {
+          updatedResponse.cookies.set(cookie.name, cookie.value, cookie.options);
+        }
+        onResponseUpdate(updatedResponse);
+      },
+    },
+  });
+}
+
 /**
  * Refreshes the Supabase auth cookie and enforces authentication redirects
  * when live Supabase credentials are configured.
@@ -45,48 +70,30 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   }
 
   let response = NextResponse.next({ request });
-
-  const supabase = createServerClient(credentials.url, credentials.anonKey, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(cookiesToSet: CookieToSet[]) {
-        for (const cookie of cookiesToSet) {
-          request.cookies.set(cookie.name, cookie.value);
-        }
-        response = NextResponse.next({ request });
-        for (const cookie of cookiesToSet) {
-          response.cookies.set(cookie.name, cookie.value, cookie.options);
-        }
-      },
-    },
+  const supabase = createMiddlewareSupabaseClient(request, credentials, (updated) => {
+    response = updated;
   });
 
   let user: unknown = null;
   try {
-    const result = await supabase.auth.getUser();
-    user = result.data.user;
+    user = (await supabase.auth.getUser()).data.user;
   } catch {
     user = null;
   }
 
   const { pathname } = request.nextUrl;
-
   if (user === null && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = '/login';
     loginUrl.search = '';
     return buildRedirectWithCookies(loginUrl, response);
   }
-
   if (user !== null && pathname === '/login') {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = '/';
     homeUrl.search = '';
     return buildRedirectWithCookies(homeUrl, response);
   }
-
   return response;
 }
 

@@ -10,11 +10,12 @@ import type { Friend, Note, UpsertFriendInput, UpsertNoteInput } from '@/lib/typ
 /** Maximum uploaded avatar blob size matching the Supabase bucket limit (2 MB). */
 export const MAX_AVATAR_UPLOAD_BYTES = 2 * 1024 * 1024;
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ALLOWED_AVATAR_MIMES: ReadonlySet<string> = new Set([
-  'image/webp', 'image/jpeg', 'image/png',
-]);
+const MAX_EMAIL_LENGTH = 254;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+const ALLOWED_AVATAR_MIMES: ReadonlySet<string> = new Set(['image/webp', 'image/jpeg', 'image/png']);
 const AVATAR_PUBLIC_PREFIX = '/storage/v1/object/public/avatars/';
+const AVATAR_FILENAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
 /** Minimal error shape returned by Supabase query builders. */
 export interface RepoErrorLike {
@@ -84,11 +85,7 @@ export function requireOk(error: RepoErrorLike | null): void {
 }
 
 /** Validates a single-row repository response and returns the unwrapped row. */
-export function unwrapRow<T>(
-  data: T | null,
-  error: RepoErrorLike | null,
-  fallback: string,
-): T {
+export function unwrapRow<T>(data: T | null, error: RepoErrorLike | null, fallback: string): T {
   requireOk(error);
   if (data === null) {
     throw new Error(fallback);
@@ -123,7 +120,8 @@ export function generateId(): string {
 
 /** Checks whether an email address has a valid basic `local@domain.tld` shape. */
 export function isValidEmailAddress(email: string): boolean {
-  return EMAIL_PATTERN.test(email.trim());
+  const trimmed = email.trim();
+  return trimmed.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(trimmed);
 }
 
 /** Normalizes and validates an email address, throwing a friendly Error if invalid. */
@@ -173,39 +171,40 @@ export function extensionFromAvatarMimeType(mimeType: string): string {
   return 'webp';
 }
 
-/**
- * Extracts a caller-scoped Storage object path (`{userId}/{file}`) from a
- * Supabase public avatar URL, or `null` if outside `userId`'s folder.
- */
+/** Extracts a caller-scoped Storage path (`{userId}/{file}`) from a Supabase avatar URL. */
 export function extractAvatarStoragePath(
-  avatarUrl: string | null | undefined,
-  userId: string,
+  avatarUrl: string | null | undefined, userId: string, expectedOrigin?: string,
 ): string | null {
   if (typeof avatarUrl !== 'string' || avatarUrl.length === 0 || userId.length === 0) {
     return null;
   }
   try {
     const parsed = new URL(avatarUrl);
-    const markerIndex = parsed.pathname.indexOf(AVATAR_PUBLIC_PREFIX);
-    if (markerIndex === -1) {
+    const validScheme = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    const validOrigin = expectedOrigin === undefined || parsed.origin === expectedOrigin;
+    if (!validScheme || !validOrigin || !parsed.pathname.startsWith(AVATAR_PUBLIC_PREFIX)) {
       return null;
     }
-    const decoded = decodeURIComponent(
-      parsed.pathname.slice(markerIndex + AVATAR_PUBLIC_PREFIX.length),
-    );
-    if (!decoded.startsWith(`${userId}/`) || decoded.includes('..')) {
+    const decoded = decodeURIComponent(parsed.pathname.slice(AVATAR_PUBLIC_PREFIX.length));
+    const segments = decoded.split('/');
+    if (
+      segments.length !== 2 || decoded.includes('%') || decoded.includes('\\') ||
+      decoded.includes('..') || CONTROL_CHAR_PATTERN.test(decoded)
+    ) {
       return null;
     }
-    return decoded;
+    const [folder, fileName] = segments;
+    if (folder !== userId || fileName === '.' || fileName === '..' || !AVATAR_FILENAME_PATTERN.test(fileName)) {
+      return null;
+    }
+    return `${folder}/${fileName}`;
   } catch {
     return null;
   }
 }
 
 /** Builds a validated snake_case Postgres update patch for `public.friends`. */
-export function buildSupabaseFriendPatch(
-  input: Partial<UpsertFriendInput>,
-): Record<string, string | null> {
+export function buildSupabaseFriendPatch(input: Partial<UpsertFriendInput>): Record<string, string | null> {
   const patch: Record<string, string | null> = {};
   if (input.firstName !== undefined) {
     const trimmed = input.firstName.trim();
@@ -227,9 +226,7 @@ export function buildSupabaseFriendPatch(
 }
 
 /** Builds a validated, sanitized snake_case Postgres update patch for `public.notes`. */
-export function buildSupabaseNotePatch(
-  input: Partial<Omit<UpsertNoteInput, 'friendId'>>,
-): Record<string, string | boolean> {
+export function buildSupabaseNotePatch(input: Partial<Omit<UpsertNoteInput, 'friendId'>>): Record<string, string | boolean> {
   const patch: Record<string, string | boolean> = {};
   if (input.contentHtml !== undefined) {
     const sanitizedHtml = sanitizeNoteHtml(input.contentHtml);

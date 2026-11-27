@@ -32,6 +32,8 @@ describe('resolveSafeNextPath', () => {
       '/%0a/evil.com',
       '//evil.com',
       '/\\evil.com',
+      '/%5cevil.com',
+      '/%5Cevil.com',
       'https://evil.com',
       'http://evil.com/path',
       'javascript:alert(1)',
@@ -41,5 +43,10 @@ describe('resolveSafeNextPath', () => {
     for (const candidate of blockedCandidates) {
       expect(resolveSafeNextPath(candidate, ORIGIN)).toBe('/');
     }
+  });
+
+  it('rejects opaque non-HTTP(S) origins such as javascript:// and file://', () => {
+    expect(resolveSafeNextPath('/friends/123', 'javascript://kith.example.com')).toBe('/');
+    expect(resolveSafeNextPath('/friends/123', 'file:///etc/passwd')).toBe('/');
   });
 });

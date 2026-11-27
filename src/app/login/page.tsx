@@ -27,7 +27,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 function clearAuthCallbackQuery(): void {
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('error')) {
-    window.history.replaceState(null, '', '/login');
+    window.history.replaceState(window.history.state, '', '/login');
   }
 }
 
@@ -36,6 +36,7 @@ export default function LoginPage(): ReactNode {
   const router = useRouter();
   const repo = getRepository();
   const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef<boolean>(false);
 
   const [checkingSession, setCheckingSession] = useState<boolean>(true);
   const [email, setEmail] = useState<string>('');
@@ -81,6 +82,9 @@ export default function LoginPage(): ReactNode {
 
   async function handleRequestMagicLink(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (submittingRef.current) {
+      return;
+    }
     clearAuthCallbackQuery();
     setErrorMessage(null);
 
@@ -91,6 +95,7 @@ export default function LoginPage(): ReactNode {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const result = await repo.requestMagicLink(trimmed, window.location.origin);
@@ -98,6 +103,7 @@ export default function LoginPage(): ReactNode {
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'Could not send a magic link. Please try again.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
