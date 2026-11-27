@@ -12,6 +12,7 @@ import type { ReactElement } from 'react';
 
 import { FriendAvatar } from '@/components/friend-avatar';
 import { formatDaysSinceMet } from '@/lib/dates';
+import { findSearchMatchBounds, normalizeSearchText } from '@/lib/friends-logic';
 import type { FriendWithStats } from '@/lib/types';
 
 import styles from './friend-list-row.module.css';
@@ -52,46 +53,47 @@ function isRecentMeetup(daysSinceMet: number | null): boolean {
   return daysSinceMet >= 0 && daysSinceMet <= RECENT_MEETUP_THRESHOLD_DAYS;
 }
 
-function normalizeSearchValue(value: string): string {
-  return value.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 function buildPinnedContextExcerpt(
   friend: FriendWithStats,
   searchQuery: string,
 ): string | null {
-  const normalizedQuery = normalizeSearchValue(searchQuery);
+  const normalizedQuery = normalizeSearchText(searchQuery);
   if (normalizedQuery.length === 0 || friend.matchedSnippet !== null) {
     return null;
   }
 
-  const first = normalizeSearchValue(friend.firstName);
-  const tag = normalizeSearchValue(friend.lastNameOrTag ?? '');
+  const first = normalizeSearchText(friend.firstName);
+  const tag = normalizeSearchText(friend.lastNameOrTag ?? '');
   const combined = tag.length > 0 ? `${first} ${tag}` : first;
   if (combined.includes(normalizedQuery)) {
     return null;
   }
 
   const collapsed = friend.pinnedContext.replace(/\s+/g, ' ').trim();
-  const matchIndex = collapsed.toLowerCase().indexOf(normalizedQuery);
-  if (matchIndex < 0) {
+  const bounds = findSearchMatchBounds(collapsed, normalizedQuery);
+  if (bounds === null) {
     return null;
   }
 
-  let start = Math.max(0, matchIndex - PINNED_SNIPPET_CONTEXT_BEFORE);
+  let start = Math.max(0, bounds.start - PINNED_SNIPPET_CONTEXT_BEFORE);
   if (start > 0) {
     const nextSpace = collapsed.indexOf(' ', start);
-    if (nextSpace !== -1 && nextSpace < matchIndex) {
+    if (nextSpace !== -1 && nextSpace < bounds.start) {
       start = nextSpace + 1;
     }
   }
-  const minEnd = matchIndex + normalizedQuery.length;
-  let end = Math.min(collapsed.length, Math.max(minEnd, start + PINNED_SNIPPET_MAX_LENGTH));
+  let end = Math.min(collapsed.length, Math.max(bounds.end, start + PINNED_SNIPPET_MAX_LENGTH));
   if (end < collapsed.length) {
     const prevSpace = collapsed.lastIndexOf(' ', end);
-    if (prevSpace >= minEnd) {
+    if (prevSpace >= bounds.end) {
       end = prevSpace;
     }
+  }
+  if (start > 0 && collapsed.charCodeAt(start) >= 0xdc00 && collapsed.charCodeAt(start) <= 0xdfff) {
+    start -= 1;
+  }
+  if (end > start && end < collapsed.length && collapsed.charCodeAt(end - 1) >= 0xd800 && collapsed.charCodeAt(end - 1) <= 0xdbff) {
+    end += 1;
   }
   const prefix = start > 0 ? '…' : '';
   const suffix = end < collapsed.length ? '…' : '';

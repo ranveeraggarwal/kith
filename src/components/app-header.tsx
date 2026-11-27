@@ -51,15 +51,15 @@ export function AppHeader({
             <button
               id="sign-out-button"
               type="button"
-              className="icon-btn"
+              className={styles.signOutButton}
               onClick={() => {
                 void onSignOut();
               }}
               disabled={isSigningOut}
-              aria-label="Sign out"
               title="Sign out"
             >
-              <LogOut size={19} strokeWidth={1.8} aria-hidden="true" />
+              <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>Sign out</span>
             </button>
           </nav>
         </div>

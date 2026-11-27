@@ -19,6 +19,7 @@ export interface UseModalDialogOptions {
   disabled?: boolean;
   onClose: () => void;
   containerRef: RefObject<HTMLElement | null>;
+  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 let activeDialogCount = 0;
@@ -71,7 +72,7 @@ function trapTabFocus(event: KeyboardEvent, container: HTMLElement): void {
 
 /** Enforces WCAG modal focus trapping, focus restore, Escape, and scroll lock. */
 export function useModalDialog(options: UseModalDialogOptions): void {
-  const { isOpen, disabled = false, onClose, containerRef } = options;
+  const { isOpen, disabled = false, onClose, containerRef, initialFocusRef } = options;
   const onCloseRef = useRef<() => void>(onClose);
   const disabledRef = useRef<boolean>(disabled);
 
@@ -89,7 +90,8 @@ export function useModalDialog(options: UseModalDialogOptions): void {
     lockBodyScroll();
     const container = containerRef.current;
     if (container !== null && !container.contains(document.activeElement)) {
-      (getFocusableElements(container)[0] ?? container).focus();
+      const target = initialFocusRef?.current ?? getFocusableElements(container)[0] ?? container;
+      target.focus();
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape' && !disabledRef.current) {
@@ -107,5 +109,5 @@ export function useModalDialog(options: UseModalDialogOptions): void {
         previousFocus.focus();
       }
     };
-  }, [isOpen, containerRef]);
+  }, [isOpen, containerRef, initialFocusRef]);
 }

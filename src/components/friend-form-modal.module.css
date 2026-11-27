@@ -50,3 +50,34 @@
   gap: 10px;
   padding-top: 6px;
 }
+
+.discardBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+}
+
+.discardMessage {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.discardActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.discardBtn {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 0.875rem;
+}
