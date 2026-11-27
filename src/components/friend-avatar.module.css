@@ -1,0 +1,39 @@
+/* Styles for circular friend avatars and deterministic warm-toned initials badges. */
+
+.avatar {
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  user-select: none;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 8%, transparent);
+}
+
+.sizeSm {
+  width: 36px;
+  height: 36px;
+  font-size: 0.8125rem;
+}
+
+.sizeMd {
+  width: 44px;
+  height: 44px;
+  font-size: 0.9375rem;
+}
+
+.sizeLg {
+  width: 64px;
+  height: 64px;
+  font-size: 1.375rem;
+}
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

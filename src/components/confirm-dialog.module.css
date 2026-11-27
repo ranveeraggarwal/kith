@@ -1,0 +1,25 @@
+/* Styles for accessible confirmation dialog modal. */
+
+.dialogSheet {
+  max-width: 420px;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+.description {
+  margin: 0 0 22px;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
