@@ -8,6 +8,7 @@ import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import type { ReactNode } from 'react';
 
 import './globals.css';
+import './primitives.css';
 
 const newsreader = Newsreader({
   subsets: ['latin'],

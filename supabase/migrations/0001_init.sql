@@ -6,6 +6,7 @@ create extension if not exists pgcrypto;
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   new.updated_at = now();
@@ -58,27 +59,33 @@ for each row execute function public.set_updated_at();
 alter table public.friends enable row level security;
 alter table public.notes enable row level security;
 
+drop policy if exists "Users can view their own friends" on public.friends;
 create policy "Users can view their own friends"
   on public.friends for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert their own friends" on public.friends;
 create policy "Users can insert their own friends"
   on public.friends for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update their own friends" on public.friends;
 create policy "Users can update their own friends"
   on public.friends for update
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can delete their own friends" on public.friends;
 create policy "Users can delete their own friends"
   on public.friends for delete
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can view their own notes" on public.notes;
 create policy "Users can view their own notes"
   on public.notes for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert notes for their own friends" on public.notes;
 create policy "Users can insert notes for their own friends"
   on public.notes for insert
   with check (
@@ -89,24 +96,46 @@ create policy "Users can insert notes for their own friends"
     )
   );
 
+drop policy if exists "Users can update their own notes" on public.notes;
 create policy "Users can update their own notes"
   on public.notes for update
   using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.friends f
+      where f.id = friend_id and f.user_id = auth.uid()
+    )
+  );
 
+drop policy if exists "Users can delete their own notes" on public.notes;
 create policy "Users can delete their own notes"
   on public.notes for delete
   using (auth.uid() = user_id);
 
 -- 4. Storage bucket for friend avatars (user-scoped folders: {user_id}/{filename})
-insert into storage.buckets (id, name, public)
-values ('avatars', 'avatars', true)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'avatars',
+  'avatars',
+  true,
+  2097152,
+  array['image/webp', 'image/jpeg', 'image/png']
+)
+on conflict (id) do update set
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
-create policy "Avatar images are publicly readable"
+drop policy if exists "Avatar images are publicly readable" on storage.objects;
+drop policy if exists "Users can list avatars in their own folder" on storage.objects;
+create policy "Users can list avatars in their own folder"
   on storage.objects for select
-  using (bucket_id = 'avatars');
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
+drop policy if exists "Users can upload avatars in their own folder" on storage.objects;
 create policy "Users can upload avatars in their own folder"
   on storage.objects for insert
   with check (
@@ -114,13 +143,19 @@ create policy "Users can upload avatars in their own folder"
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
+drop policy if exists "Users can update avatars in their own folder" on storage.objects;
 create policy "Users can update avatars in their own folder"
   on storage.objects for update
   using (
     bucket_id = 'avatars'
     and (storage.foldername(name))[1] = auth.uid()::text
+  )
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
   );
 
+drop policy if exists "Users can delete avatars in their own folder" on storage.objects;
 create policy "Users can delete avatars in their own folder"
   on storage.objects for delete
   using (
