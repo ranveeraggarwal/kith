@@ -16,10 +16,14 @@ import styles from './app-header.module.css';
 export function PreviewModeBanner(): ReactElement {
   return (
     <div className={styles.previewBanner} role="status">
-      <Sparkles size={15} strokeWidth={1.9} aria-hidden="true" />
+      <Sparkles
+        size={15}
+        strokeWidth={1.9}
+        className={styles.previewIcon}
+        aria-hidden="true"
+      />
       <span>
-        <strong>Local Preview Mode</strong> — changes save in this browser.
-        Add Supabase keys to sync across devices.
+        <strong>Local Preview Mode</strong> — saved in this browser.
       </span>
     </div>
   );

@@ -1,22 +1,18 @@
 /**
  * @fileoverview Modal form for creating or editing a friend profile with
- * client-side 256px avatar resizing and optional pinned context.
+ * deferred client-side avatar upload and accessible dialog focus management.
  */
 
 'use client';
 
-import { Camera, Trash2, X } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type FormEvent,
-  type ReactElement,
-  useEffect,
-  useState,
-} from 'react';
+import { X } from 'lucide-react';
+import type { FormEvent, ReactElement } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { FriendAvatar } from '@/components/friend-avatar';
-import { resizeAvatarImage } from '@/lib/avatar-image';
+import type { StagedAvatarFile } from '@/components/friend-avatar-picker';
+import { FriendAvatarPicker } from '@/components/friend-avatar-picker';
 import type { Friend, UpsertFriendInput } from '@/lib/types';
+import { useModalDialog } from '@/lib/use-modal-dialog';
 
 import styles from './friend-form-modal.module.css';
 
@@ -31,7 +27,7 @@ export interface FriendFormModalProps {
 
 /**
  * Renders a bottom-sheet (mobile) / centered modal (desktop) for adding or
- * editing a friend profile.
+ * editing a friend profile with deferred avatar upload on submit.
  */
 export function FriendFormModal({
   isOpen,
@@ -44,11 +40,17 @@ export function FriendFormModal({
   const [lastNameOrTag, setLastNameOrTag] = useState<string>('');
   const [pinnedContext, setPinnedContext] = useState<string>('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [isUploadingAvatar, setIsUploadingAvatar] = useState<boolean>(false);
+  const [stagedAvatar, setStagedAvatar] = useState<StagedAvatarFile | null>(null);
+  const [isProcessingAvatar, setIsProcessingAvatar] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const firstNameInputRef = useRef<HTMLInputElement | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+
   const isEditMode = initialFriend !== null;
+  const isBusy = isSaving || isProcessingAvatar;
 
   useEffect(() => {
     if (!isOpen) {
@@ -58,101 +60,61 @@ export function FriendFormModal({
     setLastNameOrTag(initialFriend?.lastNameOrTag ?? '');
     setPinnedContext(initialFriend?.pinnedContext ?? '');
     setAvatarUrl(initialFriend?.avatarUrl ?? null);
+    setStagedAvatar(null);
     setErrorMessage(null);
-    setIsUploadingAvatar(false);
+    setIsProcessingAvatar(false);
     setIsSaving(false);
+    isSubmittingRef.current = false;
   }, [isOpen, initialFriend]);
 
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !isSaving) {
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, isSaving, onClose]);
+  useModalDialog({ isOpen, disabled: isBusy, onClose, containerRef: sheetRef });
 
   if (!isOpen) {
     return null;
   }
 
-  const handleAvatarFileChange = async (
-    event: ChangeEvent<HTMLInputElement>,
-  ): Promise<void> => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) {
+  async function handleFormSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (isSubmittingRef.current || isProcessingAvatar) {
       return;
     }
-
-    setErrorMessage(null);
-    setIsUploadingAvatar(true);
-
-    try {
-      const resized = await resizeAvatarImage(file);
-      const uploadedUrl = await onUploadAvatar(resized.blob, resized.mimeType);
-      setAvatarUrl(uploadedUrl);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Could not process that photo. Please try another image.';
-      setErrorMessage(message);
-    } finally {
-      setIsUploadingAvatar(false);
-    }
-  };
-
-  const handleFormSubmit = async (
-    event: FormEvent<HTMLFormElement>,
-  ): Promise<void> => {
-    event.preventDefault();
     const trimmedFirstName = firstName.trim();
     if (trimmedFirstName.length === 0) {
-      setErrorMessage('First name is required.');
+      setErrorMessage('Please enter a first name.');
+      firstNameInputRef.current?.focus();
       return;
     }
 
+    isSubmittingRef.current = true;
     setErrorMessage(null);
     setIsSaving(true);
-
-    const trimmedTag = lastNameOrTag.trim();
-    const payload: UpsertFriendInput = {
-      firstName: trimmedFirstName,
-      lastNameOrTag: trimmedTag.length > 0 ? trimmedTag : null,
-      avatarUrl,
-      pinnedContext: pinnedContext.trim(),
-    };
-
     try {
-      await onSubmit(payload);
+      let resolvedAvatarUrl = avatarUrl;
+      if (stagedAvatar !== null) {
+        resolvedAvatarUrl = await onUploadAvatar(stagedAvatar.blob, stagedAvatar.mimeType);
+      }
+      const trimmedTag = lastNameOrTag.trim();
+      await onSubmit({
+        firstName: trimmedFirstName,
+        lastNameOrTag: trimmedTag.length > 0 ? trimmedTag : null,
+        avatarUrl: resolvedAvatarUrl,
+        pinnedContext: pinnedContext.trim(),
+      });
       onClose();
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to save friend. Please try again.';
-      setErrorMessage(message);
+    } catch (error: unknown) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to save friend. Please try again.',
+      );
     } finally {
+      isSubmittingRef.current = false;
       setIsSaving(false);
     }
-  };
+  }
 
   const previewFriendId = initialFriend?.id ?? 'new-friend-preview';
-  const isBusy = isSaving || isUploadingAvatar;
-  let submitLabel = 'Add friend';
+  let submitLabel = isEditMode ? 'Save changes' : 'Add friend';
   if (isSaving) {
     submitLabel = 'Saving…';
-  } else if (isEditMode) {
-    submitLabel = 'Save changes';
   }
 
   return (
@@ -166,6 +128,8 @@ export function FriendFormModal({
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         className="modal-sheet"
         role="dialog"
         aria-modal="true"
@@ -187,60 +151,27 @@ export function FriendFormModal({
         </div>
 
         <form className={styles.form} onSubmit={handleFormSubmit} noValidate>
-          <div className={styles.avatarSection}>
-            <FriendAvatar
-              friendId={previewFriendId}
-              firstName={firstName.trim() || '?'}
-              lastNameOrTag={lastNameOrTag.trim() || null}
-              avatarUrl={avatarUrl}
-              size="lg"
-            />
-            <div className={styles.avatarControls}>
-              <div className={styles.avatarButtons}>
-                <label
-                  htmlFor="friend-avatar-file-input"
-                  className={`btn btn-secondary ${styles.uploadLabel}`}
-                >
-                  <Camera size={16} strokeWidth={1.9} aria-hidden="true" />
-                  <span>
-                    {isUploadingAvatar ? 'Processing…' : 'Upload photo'}
-                  </span>
-                </label>
-                <input
-                  id="friend-avatar-file-input"
-                  type="file"
-                  accept="image/*"
-                  className={styles.hiddenFileInput}
-                  disabled={isBusy}
-                  onChange={(event) => {
-                    void handleAvatarFileChange(event);
-                  }}
-                />
-                {avatarUrl !== null ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={isBusy}
-                    onClick={() => {
-                      setAvatarUrl(null);
-                    }}
-                  >
-                    <Trash2 size={15} strokeWidth={1.8} aria-hidden="true" />
-                    <span>Remove</span>
-                  </button>
-                ) : null}
-              </div>
-              <span className="field-hint">
-                Optional. Resized automatically to a crisp 256px square.
-              </span>
-            </div>
-          </div>
+          <FriendAvatarPicker
+            key={previewFriendId}
+            friendId={previewFriendId}
+            firstName={firstName}
+            lastNameOrTag={lastNameOrTag}
+            avatarUrl={avatarUrl}
+            isDisabled={isBusy}
+            onStageAvatar={(nextStaged, nextUrl) => {
+              setStagedAvatar(nextStaged);
+              setAvatarUrl(nextUrl);
+            }}
+            onProcessingChange={setIsProcessingAvatar}
+            onError={setErrorMessage}
+          />
 
           <div className="field-group">
             <label htmlFor="friend-first-name-input" className="field-label">
               First name *
             </label>
             <input
+              ref={firstNameInputRef}
               id="friend-first-name-input"
               type="text"
               className="text-input"
@@ -248,7 +179,12 @@ export function FriendFormModal({
               value={firstName}
               onChange={(event) => {
                 setFirstName(event.target.value);
+                if (errorMessage !== null) {
+                  setErrorMessage(null);
+                }
               }}
+              aria-invalid={errorMessage !== null}
+              aria-describedby={errorMessage !== null ? 'friend-form-error' : undefined}
               required
               autoFocus
               disabled={isBusy}
@@ -265,9 +201,7 @@ export function FriendFormModal({
               className="text-input"
               placeholder="e.g., Chen or Running club"
               value={lastNameOrTag}
-              onChange={(event) => {
-                setLastNameOrTag(event.target.value);
-              }}
+              onChange={(event) => setLastNameOrTag(event.target.value)}
               disabled={isBusy}
             />
             <span className="field-hint">
@@ -285,34 +219,22 @@ export function FriendFormModal({
               rows={3}
               placeholder="Partner, workplace, dietary notes, kids, gift ideas…"
               value={pinnedContext}
-              onChange={(event) => {
-                setPinnedContext(event.target.value);
-              }}
+              onChange={(event) => setPinnedContext(event.target.value)}
               disabled={isBusy}
             />
           </div>
 
           {errorMessage !== null ? (
-            <p className="field-error" role="alert">
+            <p id="friend-form-error" className="field-error" role="alert">
               {errorMessage}
             </p>
           ) : null}
 
           <div className={styles.footerActions}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={onClose}
-              disabled={isBusy}
-            >
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isBusy}>
               Cancel
             </button>
-            <button
-              id="friend-save-button"
-              type="submit"
-              className="btn btn-primary"
-              disabled={isBusy}
-            >
+            <button id="friend-save-button" type="submit" className="btn btn-primary" disabled={isBusy}>
               {submitLabel}
             </button>
           </div>

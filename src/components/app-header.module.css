@@ -79,12 +79,12 @@
   width: 100%;
   max-width: 680px;
   margin: 0 auto;
-  padding: 0 16px 10px;
+  padding: 10px 16px 0;
 }
 
 @media (min-width: 640px) {
   .previewBannerWrap {
-    padding: 0 24px 10px;
+    padding: 10px 24px 0;
   }
 }
 
@@ -99,6 +99,10 @@
   color: var(--ink-secondary);
   font-size: 0.8125rem;
   line-height: 1.4;
+}
+
+.previewIcon {
+  flex-shrink: 0;
 }
 
 .previewBanner strong {

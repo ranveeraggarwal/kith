@@ -17,10 +17,13 @@ import type { FriendWithStats } from '@/lib/types';
 import styles from './friend-list-row.module.css';
 
 const RECENT_MEETUP_THRESHOLD_DAYS = 7;
+const PINNED_SNIPPET_CONTEXT_BEFORE = 28;
+const PINNED_SNIPPET_MAX_LENGTH = 88;
 
 /** Props for the FriendListRow component. */
 export interface FriendListRowProps {
   friend: FriendWithStats;
+  searchQuery?: string;
 }
 
 /**
@@ -49,16 +52,57 @@ function isRecentMeetup(daysSinceMet: number | null): boolean {
   return daysSinceMet >= 0 && daysSinceMet <= RECENT_MEETUP_THRESHOLD_DAYS;
 }
 
+function normalizeSearchValue(value: string): string {
+  return value.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function buildPinnedContextExcerpt(
+  friend: FriendWithStats,
+  searchQuery: string,
+): string | null {
+  const normalizedQuery = normalizeSearchValue(searchQuery);
+  if (normalizedQuery.length === 0 || friend.matchedSnippet !== null) {
+    return null;
+  }
+
+  const first = normalizeSearchValue(friend.firstName);
+  const tag = normalizeSearchValue(friend.lastNameOrTag ?? '');
+  const combined = tag.length > 0 ? `${first} ${tag}` : first;
+  if (combined.includes(normalizedQuery)) {
+    return null;
+  }
+
+  const collapsed = friend.pinnedContext.replace(/\s+/g, ' ').trim();
+  const matchIndex = collapsed.toLowerCase().indexOf(normalizedQuery);
+  if (matchIndex < 0) {
+    return null;
+  }
+
+  const start = Math.max(0, matchIndex - PINNED_SNIPPET_CONTEXT_BEFORE);
+  const minEnd = matchIndex + normalizedQuery.length;
+  const end = Math.min(
+    collapsed.length,
+    Math.max(minEnd, start + PINNED_SNIPPET_MAX_LENGTH),
+  );
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < collapsed.length ? '…' : '';
+  return `${prefix}${collapsed.slice(start, end).trim()}${suffix}`;
+}
+
 /**
  * Renders a tappable friend row linking to that friend's chronological profile.
  */
-export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
+export function FriendListRow({
+  friend,
+  searchQuery = '',
+}: FriendListRowProps): ReactElement {
   const hasTag =
     friend.lastNameOrTag !== null && friend.lastNameOrTag.trim().length > 0;
   const recencyLabel = formatDaysSinceMet(friend.daysSinceMet);
   const badgeClassName = isRecentMeetup(friend.daysSinceMet)
     ? 'recency-badge recency-badge-recent'
     : 'recency-badge';
+  const pinnedExcerpt = buildPinnedContextExcerpt(friend, searchQuery);
 
   return (
     <Link href={`/friends/${friend.id}`} className={styles.rowLink}>
@@ -94,6 +138,12 @@ export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
       {friend.matchedSnippet !== null ? (
         <p className={styles.snippet} title={friend.matchedSnippet}>
           “{friend.matchedSnippet}”
+        </p>
+      ) : null}
+
+      {pinnedExcerpt !== null ? (
+        <p className={styles.snippet} title={friend.pinnedContext}>
+          Pinned: {pinnedExcerpt}
         </p>
       ) : null}
     </Link>

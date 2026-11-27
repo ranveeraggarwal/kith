@@ -31,43 +31,45 @@ export function AppHeader({
   isSigningOut = false,
 }: AppHeaderProps): ReactElement {
   return (
-    <header className={styles.header}>
-      <div className={styles.headerInner}>
-        <Link href="/" className={styles.brandLink} aria-label="Kith home">
-          <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
-          <span className={styles.brandTagline}>Relationship journal</span>
-        </Link>
+    <>
+      <header className={styles.header}>
+        <div className={styles.headerInner}>
+          <Link href="/" className={styles.brandLink} aria-label="Kith home">
+            <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
+            <span className={styles.brandTagline}>Relationship journal</span>
+          </Link>
 
-        <nav className={styles.actions} aria-label="Account and display">
-          {user !== null ? (
-            <span className={styles.userEmail} title={user.email}>
-              {user.email}
-            </span>
-          ) : null}
+          <nav className={styles.actions} aria-label="Account and display">
+            {user !== null ? (
+              <span className={styles.userEmail} title={user.email}>
+                {user.email}
+              </span>
+            ) : null}
 
-          <ThemeToggle />
+            <ThemeToggle />
 
-          <button
-            id="sign-out-button"
-            type="button"
-            className="icon-btn"
-            onClick={() => {
-              void onSignOut();
-            }}
-            disabled={isSigningOut}
-            aria-label="Sign out"
-            title="Sign out"
-          >
-            <LogOut size={19} strokeWidth={1.8} aria-hidden="true" />
-          </button>
-        </nav>
-      </div>
+            <button
+              id="sign-out-button"
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                void onSignOut();
+              }}
+              disabled={isSigningOut}
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut size={19} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </nav>
+        </div>
+      </header>
 
       {user !== null && user.isPreviewMode ? (
         <div className={styles.previewBannerWrap}>
           <PreviewModeBanner />
         </div>
       ) : null}
-    </header>
+    </>
   );
 }

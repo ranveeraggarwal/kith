@@ -5,7 +5,8 @@
 
 'use client';
 
-import { type ReactElement, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { useEffect, useState } from 'react';
 
 import { getAvatarSwatch, getFriendInitials } from '@/lib/avatar-image';
 
@@ -61,11 +62,11 @@ export function FriendAvatar({
 
   if (showImage) {
     return (
-      <span className={`${styles.avatar} ${sizeClass}`}>
+      <span className={`${styles.avatar} ${sizeClass}`} aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={avatarUrl}
-          alt={`${firstName} avatar`}
+          alt=""
           className={styles.image}
           onError={() => {
             setImageFailed(true);

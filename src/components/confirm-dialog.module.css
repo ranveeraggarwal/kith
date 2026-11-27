@@ -1,9 +1,5 @@
 /* Styles for accessible confirmation dialog modal. */
 
-.dialogSheet {
-  max-width: 420px;
-}
-
 .title {
   margin: 0 0 8px;
   font-size: 1.35rem;
@@ -18,8 +14,18 @@
   color: var(--ink-secondary);
 }
 
+.errorText {
+  margin-bottom: 16px;
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .dialogSheet {
+    max-width: 420px;
+  }
 }

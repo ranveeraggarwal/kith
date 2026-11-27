@@ -5,7 +5,10 @@
 
 'use client';
 
-import { type ReactElement, useEffect } from 'react';
+import type { ReactElement } from 'react';
+import { useRef } from 'react';
+
+import { useModalDialog } from '@/lib/use-modal-dialog';
 
 import styles from './confirm-dialog.module.css';
 
@@ -18,14 +21,15 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   isDestructive?: boolean;
   isBusy?: boolean;
+  errorMessage?: string | null;
   confirmButtonId?: string;
   onConfirm: () => Promise<void> | void;
   onCancel: () => void;
 }
 
 /**
- * Renders a modal confirmation dialog supporting Escape-to-cancel and
- * backdrop click dismissal.
+ * Renders a modal confirmation dialog supporting focus trapping, focus
+ * restoration, Escape-to-cancel, and backdrop click dismissal.
  */
 export function ConfirmDialog({
   isOpen,
@@ -35,32 +39,39 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   isDestructive = false,
   isBusy = false,
+  errorMessage = null,
   confirmButtonId,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps): ReactElement | null {
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const isConfirmingRef = useRef<boolean>(false);
 
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !isBusy) {
-        onCancel();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, isBusy, onCancel]);
+  useModalDialog({
+    isOpen,
+    disabled: isBusy,
+    onClose: onCancel,
+    containerRef: sheetRef,
+  });
 
   if (!isOpen) {
     return null;
   }
 
+  const handleConfirmClick = async (): Promise<void> => {
+    if (isBusy || isConfirmingRef.current) {
+      return;
+    }
+    isConfirmingRef.current = true;
+    try {
+      await onConfirm();
+    } finally {
+      isConfirmingRef.current = false;
+    }
+  };
+
   const confirmClass = isDestructive ? 'btn btn-danger' : 'btn btn-primary';
+  const busyLabel = isDestructive ? 'Deleting…' : 'Working…';
 
   return (
     <div
@@ -73,6 +84,8 @@ export function ConfirmDialog({
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         className={`modal-sheet ${styles.dialogSheet}`}
         role="dialog"
         aria-modal="true"
@@ -88,6 +101,11 @@ export function ConfirmDialog({
         <p id="confirm-dialog-description" className={styles.description}>
           {description}
         </p>
+        {errorMessage !== null ? (
+          <p className={`field-error ${styles.errorText}`} role="alert">
+            {errorMessage}
+          </p>
+        ) : null}
         <div className={styles.actions}>
           <button
             type="button"
@@ -102,11 +120,11 @@ export function ConfirmDialog({
             type="button"
             className={confirmClass}
             onClick={() => {
-              void onConfirm();
+              void handleConfirmClick();
             }}
             disabled={isBusy}
           >
-            {isBusy ? 'Working…' : confirmLabel}
+            {isBusy ? busyLabel : confirmLabel}
           </button>
         </div>
       </div>
