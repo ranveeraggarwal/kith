@@ -1,0 +1,286 @@
+/**
+ * @fileoverview Unit tests for friend stats calculation, directory sorting,
+ * search filtering with note snippets, and chronological note ordering.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  computeFriendsWithStats,
+  computeFriendStats,
+  filterFriends,
+  sortFriends,
+  sortNotesChronologically,
+} from '@/lib/friends-logic';
+import type { Friend, Note } from '@/lib/types';
+
+function makeFriend(overrides: Partial<Friend> & { id: string; firstName: string }): Friend {
+  return {
+    userId: 'user-1',
+    lastNameOrTag: null,
+    avatarUrl: null,
+    pinnedContext: '',
+    createdAt: '2026-10-01T10:00:00.000Z',
+    updatedAt: '2026-10-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeNote(
+  overrides: Partial<Note> & { id: string; friendId: string; noteDate: string },
+): Note {
+  return {
+    userId: 'user-1',
+    contentHtml: '<p>Catch-up note</p>',
+    contentText: 'Catch-up note',
+    isMeetup: true,
+    createdAt: '2026-11-01T12:00:00.000Z',
+    updatedAt: '2026-11-01T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('computeFriendStats and computeFriendsWithStats', () => {
+  it('excludes isMeetup=false notes from lastMetDate while counting all notes', () => {
+    const priya = makeFriend({
+      id: 'priya-college',
+      firstName: 'Priya',
+      lastNameOrTag: 'College',
+    });
+
+    const notes: Note[] = [
+      makeNote({
+        id: 'n1',
+        friendId: 'priya-college',
+        noteDate: '2026-11-04',
+        isMeetup: true,
+      }),
+      makeNote({
+        id: 'n2',
+        friendId: 'priya-college',
+        noteDate: '2026-11-26',
+        isMeetup: false,
+        contentText: 'Gift idea: ceramic pour-over dripper',
+      }),
+      makeNote({
+        id: 'n3',
+        friendId: 'other-friend',
+        noteDate: '2026-11-27',
+        isMeetup: true,
+      }),
+    ];
+
+    const stats = computeFriendStats(priya, notes, '2026-11-27');
+
+    expect(stats.noteCount).toBe(2);
+    expect(stats.lastMetDate).toBe('2026-11-04');
+    expect(stats.daysSinceMet).toBe(23);
+    expect(stats.matchedSnippet).toBeNull();
+  });
+
+  it('returns null meetup fields when a friend only has non-meetup notes', () => {
+    const alex = makeFriend({ id: 'alex', firstName: 'Alex' });
+    const notes: Note[] = [
+      makeNote({
+        id: 'n1',
+        friendId: 'alex',
+        noteDate: '2026-11-20',
+        isMeetup: false,
+      }),
+    ];
+
+    const [stats] = computeFriendsWithStats([alex], notes, '2026-11-27');
+
+    expect(stats.noteCount).toBe(1);
+    expect(stats.lastMetDate).toBeNull();
+    expect(stats.daysSinceMet).toBeNull();
+  });
+});
+
+describe('sortFriends', () => {
+  const friends: Friend[] = [
+    makeFriend({
+      id: 'maya',
+      firstName: 'Maya',
+      createdAt: '2026-09-01T00:00:00.000Z',
+    }),
+    makeFriend({
+      id: 'devon',
+      firstName: 'Devon',
+      createdAt: '2026-09-02T00:00:00.000Z',
+    }),
+    makeFriend({
+      id: 'ben',
+      firstName: 'Ben',
+      createdAt: '2026-09-03T00:00:00.000Z',
+    }),
+    makeFriend({
+      id: 'zoe',
+      firstName: 'Zoe',
+      createdAt: '2026-11-20T00:00:00.000Z',
+    }),
+    makeFriend({
+      id: 'alex',
+      firstName: 'Alex',
+      createdAt: '2026-11-10T00:00:00.000Z',
+    }),
+  ];
+
+  const notes: Note[] = [
+    // Maya: met 2026-11-27, 2 notes
+    makeNote({ id: 'm1', friendId: 'maya', noteDate: '2026-11-27' }),
+    makeNote({ id: 'm2', friendId: 'maya', noteDate: '2026-10-01' }),
+    // Devon: met 2026-11-22, 3 notes
+    makeNote({ id: 'd1', friendId: 'devon', noteDate: '2026-11-22' }),
+    makeNote({ id: 'd2', friendId: 'devon', noteDate: '2026-10-15' }),
+    makeNote({ id: 'd3', friendId: 'devon', noteDate: '2026-09-15' }),
+    // Ben: met 2026-11-22 (tie with Devon), 2 notes
+    makeNote({ id: 'b1', friendId: 'ben', noteDate: '2026-11-22' }),
+    makeNote({ id: 'b2', friendId: 'ben', noteDate: '2026-08-01' }),
+    // Zoe & Alex: never met (Zoe created newer than Alex)
+  ];
+
+  const enriched = computeFriendsWithStats(friends, notes, '2026-11-27');
+
+  it('sorts by recent with non-null lastMetDate DESC, then null by createdAt DESC, tie-broken by firstName ASC', () => {
+    const ordered = sortFriends(enriched, 'recent');
+    expect(ordered.map((friend) => friend.id)).toEqual([
+      'maya',
+      'ben',
+      'devon',
+      'zoe',
+      'alex',
+    ]);
+    // Input must remain unmutated.
+    expect(enriched[0].id).toBe('maya');
+  });
+
+  it('sorts by oldest with non-null lastMetDate ASC first, then null by createdAt DESC', () => {
+    const ordered = sortFriends(enriched, 'oldest');
+    expect(ordered.map((friend) => friend.id)).toEqual([
+      'ben',
+      'devon',
+      'maya',
+      'zoe',
+      'alex',
+    ]);
+  });
+
+  it('sorts by notes DESC, tie-broken by lastMetDate DESC then firstName ASC', () => {
+    const ordered = sortFriends(enriched, 'notes');
+    expect(ordered.map((friend) => friend.id)).toEqual([
+      'devon',
+      'maya',
+      'ben',
+      'alex',
+      'zoe',
+    ]);
+  });
+});
+
+describe('filterFriends', () => {
+  const friends: Friend[] = [
+    makeFriend({
+      id: 'maya',
+      firstName: 'Maya',
+      lastNameOrTag: 'Design studio',
+      pinnedContext: 'Partner: Sam · Peanut allergy',
+    }),
+    makeFriend({
+      id: 'devon',
+      firstName: 'Devon',
+      lastNameOrTag: 'Running club',
+      pinnedContext: 'Training for Chicago Marathon',
+    }),
+  ];
+
+  const notes: Note[] = [
+    makeNote({
+      id: 'd-old',
+      friendId: 'devon',
+      noteDate: '2026-10-01',
+      contentText: 'Mentioned loving cortados after long Saturday runs.',
+    }),
+    makeNote({
+      id: 'd-new',
+      friendId: 'devon',
+      noteDate: '2026-11-20',
+      contentText:
+        'Met after a chilly 10-mile track session and grabbed oat cortados at the corner bakery near Lincoln Park before heading home.',
+    }),
+  ];
+
+  const enriched = computeFriendsWithStats(friends, notes, '2026-11-27');
+
+  it('returns all friends with null snippets when query is empty or whitespace', () => {
+    const withStaleSnippet = enriched.map((friend) => ({
+      ...friend,
+      matchedSnippet: 'stale',
+    }));
+
+    const result = filterFriends(withStaleSnippet, notes, '   ');
+    expect(result).toHaveLength(2);
+    expect(result.every((friend) => friend.matchedSnippet === null)).toBe(true);
+  });
+
+  it('matches firstName, lastNameOrTag, and pinnedContext without setting a note snippet', () => {
+    expect(filterFriends(enriched, notes, 'design')[0].id).toBe('maya');
+    expect(filterFriends(enriched, notes, 'design')[0].matchedSnippet).toBeNull();
+
+    expect(filterFriends(enriched, notes, 'PEANUT')[0].id).toBe('maya');
+    expect(filterFriends(enriched, notes, 'PEANUT')[0].matchedSnippet).toBeNull();
+  });
+
+  it('matches inside note contentText and produces a clean single-line snippet from the newest matching note', () => {
+    const results = filterFriends(enriched, notes, 'cortados');
+
+    expect(results).toHaveLength(1);
+    expect(results[0].id).toBe('devon');
+    expect(results[0].matchedSnippet).not.toBeNull();
+    expect(results[0].matchedSnippet).toContain('cortados');
+    expect(results[0].matchedSnippet).toContain('bakery');
+    expect(results[0].matchedSnippet).not.toContain('\n');
+  });
+});
+
+describe('sortNotesChronologically', () => {
+  const notes: Note[] = [
+    makeNote({
+      id: 'early',
+      friendId: 'maya',
+      noteDate: '2026-11-10',
+      createdAt: '2026-11-10T08:00:00.000Z',
+    }),
+    makeNote({
+      id: 'same-day-first',
+      friendId: 'maya',
+      noteDate: '2026-11-27',
+      createdAt: '2026-11-27T09:00:00.000Z',
+    }),
+    makeNote({
+      id: 'same-day-second',
+      friendId: 'maya',
+      noteDate: '2026-11-27',
+      createdAt: '2026-11-27T18:30:00.000Z',
+    }),
+  ];
+
+  it('orders newest first by noteDate DESC then createdAt DESC', () => {
+    const sorted = sortNotesChronologically(notes, 'desc');
+    expect(sorted.map((note) => note.id)).toEqual([
+      'same-day-second',
+      'same-day-first',
+      'early',
+    ]);
+  });
+
+  it('orders oldest first by noteDate ASC then createdAt ASC without mutating input', () => {
+    const sorted = sortNotesChronologically(notes, 'asc');
+    expect(sorted.map((note) => note.id)).toEqual([
+      'early',
+      'same-day-first',
+      'same-day-second',
+    ]);
+    expect(notes[0].id).toBe('early');
+  });
+});
