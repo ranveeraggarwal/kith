@@ -84,18 +84,35 @@
 
 .profileActions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 10px;
-  padding-top: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.profileActionBtn {
+.editActionBtn {
   flex: 1;
+  white-space: nowrap;
+}
+
+.deleteActionBtn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 14px;
+  font-size: 0.875rem;
+  background-color: transparent;
+  color: var(--danger-ink);
+  border-color: var(--border-subtle);
+}
+
+.deleteActionBtn:hover:not(:disabled),
+.deleteActionBtn:focus-visible {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-ink);
 }
 
 @media (min-width: 640px) {
-  .profileActionBtn {
+  .editActionBtn {
     flex: 0 0 auto;
   }
 }
@@ -219,4 +236,11 @@
 
 .fab:active {
   transform: scale(0.96);
+}
+
+@media (min-width: 820px) {
+  .fab {
+    right: max(24px, calc((100vw - 680px) / 2 - 76px));
+    bottom: 28px;
+  }
 }

@@ -7,12 +7,8 @@
 'use client';
 
 import { Pencil, Pin, Plus } from 'lucide-react';
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactElement,
-  useState,
-} from 'react';
+import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
+import { useRef, useState } from 'react';
 
 import styles from './pinned-context-card.module.css';
 
@@ -23,7 +19,7 @@ export interface PinnedContextCardProps {
 }
 
 /**
- * Renders the friend's pinned context with click-to-edit inline persistence.
+ * Renders the friend's pinned context with inline persistence.
  */
 export function PinnedContextCard({
   pinnedContext,
@@ -33,6 +29,7 @@ export function PinnedContextCard({
   const [draftText, setDraftText] = useState<string>(pinnedContext);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   const handleStartEdit = (): void => {
     setDraftText(pinnedContext);
@@ -41,7 +38,7 @@ export function PinnedContextCard({
   };
 
   const handleCancelEdit = (): void => {
-    if (isSaving) {
+    if (isSaving || isSubmittingRef.current) {
       return;
     }
     setDraftText(pinnedContext);
@@ -49,32 +46,44 @@ export function PinnedContextCard({
     setIsEditing(false);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === 'Escape' && !isSaving) {
-      event.preventDefault();
-      handleCancelEdit();
+  const saveDraftContext = async (): Promise<void> => {
+    if (isSubmittingRef.current || isSaving) {
+      return;
     }
-  };
-
-  const handleSubmit = async (
-    event: FormEvent<HTMLFormElement>,
-  ): Promise<void> => {
-    event.preventDefault();
+    isSubmittingRef.current = true;
     setErrorMessage(null);
     setIsSaving(true);
 
     try {
       await onSave(draftText.trim());
       setIsEditing(false);
-    } catch (error) {
+    } catch (error: unknown) {
       const message =
         error instanceof Error
           ? error.message
           : 'Could not save pinned context. Please try again.';
       setErrorMessage(message);
     } finally {
+      isSubmittingRef.current = false;
       setIsSaving(false);
     }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key === 'Escape' && !isSaving) {
+      event.preventDefault();
+      handleCancelEdit();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void saveDraftContext();
+    }
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void saveDraftContext();
   };
 
   if (isEditing) {
@@ -176,14 +185,9 @@ export function PinnedContextCard({
         </button>
       </div>
 
-      <button
-        type="button"
-        className={styles.bodyButton}
-        onClick={handleStartEdit}
-        aria-label="Edit pinned context"
-      >
+      <p className={styles.bodyText} onClick={handleStartEdit}>
         {pinnedContext}
-      </button>
+      </p>
     </section>
   );
 }

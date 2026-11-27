@@ -1,9 +1,5 @@
 /* Styles for NoteEditorModal bottom sheet, draft banner, and meetup controls. */
 
-.sheet {
-  max-width: 600px;
-}
-
 .headerRow {
   display: flex;
   align-items: center;
@@ -56,6 +52,10 @@
 }
 
 @media (min-width: 640px) {
+  .sheet {
+    max-width: 600px;
+  }
+
   .metaGrid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: end;

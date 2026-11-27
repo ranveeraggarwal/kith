@@ -6,7 +6,8 @@
 'use client';
 
 import { Pencil, Trash2 } from 'lucide-react';
-import { type ReactElement, useMemo } from 'react';
+import type { ReactElement } from 'react';
+import { useMemo } from 'react';
 
 import { formatNoteDateDisplay } from '@/lib/dates';
 import { sanitizeNoteHtml } from '@/lib/sanitize';

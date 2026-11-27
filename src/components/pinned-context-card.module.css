@@ -57,24 +57,15 @@
   font-size: 0.8125rem;
 }
 
-.bodyButton {
-  display: block;
-  width: 100%;
-  min-height: 44px;
+.bodyText {
+  margin: 0;
   padding: 4px 0 0;
-  border: 0;
-  background-color: transparent;
   color: var(--ink-primary);
   font-size: 0.9375rem;
   line-height: 1.55;
-  text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  border-radius: var(--radius-sm);
-}
-
-.bodyButton:hover {
-  color: var(--ink-primary);
+  cursor: text;
 }
 
 .form {

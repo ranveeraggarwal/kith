@@ -16,13 +16,8 @@ import {
   ListOrdered,
   Underline as UnderlineIcon,
 } from 'lucide-react';
-import {
-  type MouseEvent,
-  type ReactElement,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import type { MouseEvent, ReactElement } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import styles from './rich-text-editor.module.css';
 
@@ -30,6 +25,8 @@ import styles from './rich-text-editor.module.css';
 export interface RichTextEditorProps {
   contentHtml: string;
   onChange: (nextHtml: string) => void;
+  onSubmitShortcut?: () => void;
+  autoFocus?: boolean;
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
@@ -54,12 +51,22 @@ function getToolbarButtonClass(isActive: boolean): string {
 export function RichTextEditor({
   contentHtml,
   onChange,
+  onSubmitShortcut,
+  autoFocus = false,
   placeholder = 'What did you talk about? Any plans, milestones, or details to remember…',
   disabled = false,
   ariaLabel = 'Note content',
 }: RichTextEditorProps): ReactElement {
   const lastEmittedHtmlRef = useRef<string>(contentHtml);
+  const onChangeRef = useRef<(nextHtml: string) => void>(onChange);
+  const onSubmitShortcutRef = useRef<(() => void) | undefined>(onSubmitShortcut);
+  const hasAutoFocusedRef = useRef<boolean>(false);
   const [, setToolbarTick] = useState<number>(0);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onSubmitShortcutRef.current = onSubmitShortcut;
+  }, [onChange, onSubmitShortcut]);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -71,6 +78,8 @@ export function RichTextEditor({
         code: false,
         horizontalRule: false,
         underline: false,
+        link: false,
+        strike: false,
       }),
       Underline,
       Placeholder.configure({
@@ -85,14 +94,23 @@ export function RichTextEditor({
         'aria-multiline': 'true',
         'aria-label': ariaLabel,
       },
+      handleKeyDown: (_view, event) => {
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          event.key === 'Enter' &&
+          onSubmitShortcutRef.current !== undefined
+        ) {
+          event.preventDefault();
+          onSubmitShortcutRef.current();
+          return true;
+        }
+        return false;
+      },
     },
     onUpdate: ({ editor: activeEditor }) => {
       const nextHtml = activeEditor.getHTML();
       lastEmittedHtmlRef.current = nextHtml;
-      onChange(nextHtml);
-    },
-    onSelectionUpdate: () => {
-      setToolbarTick((tick) => tick + 1);
+      onChangeRef.current(nextHtml);
     },
     onTransaction: () => {
       setToolbarTick((tick) => tick + 1);
@@ -117,6 +135,13 @@ export function RichTextEditor({
       editor.setEditable(!disabled);
     }
   }, [editor, disabled]);
+
+  useEffect(() => {
+    if (editor !== null && autoFocus && !hasAutoFocusedRef.current) {
+      hasAutoFocusedRef.current = true;
+      editor.commands.focus('end');
+    }
+  }, [editor, autoFocus]);
 
   const isBold = editor?.isActive('bold') ?? false;
   const isItalic = editor?.isActive('italic') ?? false;
@@ -145,9 +170,7 @@ export function RichTextEditor({
           title="Bold"
           disabled={isToolbarDisabled}
           onMouseDown={preventToolbarMouseDown}
-          onClick={() => {
-            editor?.chain().focus().toggleBold().run();
-          }}
+          onClick={() => editor?.chain().focus().toggleBold().run()}
         >
           <Bold size={17} strokeWidth={2.2} aria-hidden="true" />
         </button>
@@ -161,9 +184,7 @@ export function RichTextEditor({
           title="Italic"
           disabled={isToolbarDisabled}
           onMouseDown={preventToolbarMouseDown}
-          onClick={() => {
-            editor?.chain().focus().toggleItalic().run();
-          }}
+          onClick={() => editor?.chain().focus().toggleItalic().run()}
         >
           <Italic size={17} strokeWidth={2.1} aria-hidden="true" />
         </button>
@@ -177,9 +198,7 @@ export function RichTextEditor({
           title="Underline"
           disabled={isToolbarDisabled}
           onMouseDown={preventToolbarMouseDown}
-          onClick={() => {
-            editor?.chain().focus().toggleUnderline().run();
-          }}
+          onClick={() => editor?.chain().focus().toggleUnderline().run()}
         >
           <UnderlineIcon size={17} strokeWidth={2.1} aria-hidden="true" />
         </button>
@@ -195,9 +214,7 @@ export function RichTextEditor({
           title="Bullet list"
           disabled={isToolbarDisabled}
           onMouseDown={preventToolbarMouseDown}
-          onClick={() => {
-            editor?.chain().focus().toggleBulletList().run();
-          }}
+          onClick={() => editor?.chain().focus().toggleBulletList().run()}
         >
           <List size={18} strokeWidth={2} aria-hidden="true" />
         </button>
@@ -211,9 +228,7 @@ export function RichTextEditor({
           title="Numbered list"
           disabled={isToolbarDisabled}
           onMouseDown={preventToolbarMouseDown}
-          onClick={() => {
-            editor?.chain().focus().toggleOrderedList().run();
-          }}
+          onClick={() => editor?.chain().focus().toggleOrderedList().run()}
         >
           <ListOrdered size={18} strokeWidth={2} aria-hidden="true" />
         </button>
