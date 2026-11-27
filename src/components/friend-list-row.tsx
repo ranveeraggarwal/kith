@@ -78,12 +78,21 @@ function buildPinnedContextExcerpt(
     return null;
   }
 
-  const start = Math.max(0, matchIndex - PINNED_SNIPPET_CONTEXT_BEFORE);
+  let start = Math.max(0, matchIndex - PINNED_SNIPPET_CONTEXT_BEFORE);
+  if (start > 0) {
+    const nextSpace = collapsed.indexOf(' ', start);
+    if (nextSpace !== -1 && nextSpace < matchIndex) {
+      start = nextSpace + 1;
+    }
+  }
   const minEnd = matchIndex + normalizedQuery.length;
-  const end = Math.min(
-    collapsed.length,
-    Math.max(minEnd, start + PINNED_SNIPPET_MAX_LENGTH),
-  );
+  let end = Math.min(collapsed.length, Math.max(minEnd, start + PINNED_SNIPPET_MAX_LENGTH));
+  if (end < collapsed.length) {
+    const prevSpace = collapsed.lastIndexOf(' ', end);
+    if (prevSpace >= minEnd) {
+      end = prevSpace;
+    }
+  }
   const prefix = start > 0 ? '…' : '';
   const suffix = end < collapsed.length ? '…' : '';
   return `${prefix}${collapsed.slice(start, end).trim()}${suffix}`;

@@ -21,6 +21,24 @@ export interface UseModalDialogOptions {
   containerRef: RefObject<HTMLElement | null>;
 }
 
+let activeDialogCount = 0;
+let savedBodyOverflow = '';
+
+function lockBodyScroll(): void {
+  if (activeDialogCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  activeDialogCount += 1;
+}
+
+function unlockBodyScroll(): void {
+  activeDialogCount = Math.max(0, activeDialogCount - 1);
+  if (activeDialogCount === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+  }
+}
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (element) =>
@@ -41,7 +59,7 @@ function trapTabFocus(event: KeyboardEvent, container: HTMLElement): void {
   const last = focusables[focusables.length - 1];
   const active = document.activeElement;
   if (event.shiftKey) {
-    if (active === first || !container.contains(active)) {
+    if (active === first || active === container || !container.contains(active)) {
       event.preventDefault();
       last.focus();
     }
@@ -68,8 +86,7 @@ export function useModalDialog(options: UseModalDialogOptions): void {
     }
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const container = containerRef.current;
     if (container !== null && !container.contains(document.activeElement)) {
       (getFocusableElements(container)[0] ?? container).focus();
@@ -85,7 +102,7 @@ export function useModalDialog(options: UseModalDialogOptions): void {
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
+      unlockBodyScroll();
       if (previousFocus !== null && previousFocus.isConnected) {
         previousFocus.focus();
       }

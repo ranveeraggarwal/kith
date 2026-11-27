@@ -92,6 +92,8 @@ export function FriendFormModal({
       let resolvedAvatarUrl = avatarUrl;
       if (stagedAvatar !== null) {
         resolvedAvatarUrl = await onUploadAvatar(stagedAvatar.blob, stagedAvatar.mimeType);
+        setAvatarUrl(resolvedAvatarUrl);
+        setStagedAvatar(null);
       }
       const trimmedTag = lastNameOrTag.trim();
       await onSubmit({
@@ -183,7 +185,7 @@ export function FriendFormModal({
                   setErrorMessage(null);
                 }
               }}
-              aria-invalid={errorMessage !== null}
+              aria-invalid={errorMessage !== null && firstName.trim().length === 0}
               aria-describedby={errorMessage !== null ? 'friend-form-error' : undefined}
               required
               autoFocus

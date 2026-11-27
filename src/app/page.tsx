@@ -128,18 +128,28 @@ export default function HomePage(): ReactElement {
     setFriends((previous) => [createdFriend, ...previous]);
   }
 
-  if (loadError !== null && user === null) {
+  if (loadError !== null) {
     return (
-      <main className="journal-shell">
-        <section className={styles.directorySection} aria-label="Journal status">
-          <DirectoryStateCard
-            variant="error"
-            message={loadError}
-            onRetry={handleRetryLoad}
-            isStandalone
-          />
-        </section>
-      </main>
+      <>
+        {user !== null ? (
+          <AppHeader user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />
+        ) : null}
+        <main className="journal-shell">
+          <section className={styles.directorySection} aria-label="Journal status">
+            {actionError !== null ? (
+              <div className={styles.errorBanner} role="alert">
+                <span>{actionError}</span>
+              </div>
+            ) : null}
+            <DirectoryStateCard
+              variant="error"
+              message={loadError}
+              onRetry={handleRetryLoad}
+              isStandalone
+            />
+          </section>
+        </main>
+      </>
     );
   }
 
@@ -199,15 +209,11 @@ export default function HomePage(): ReactElement {
             </div>
           ) : null}
 
-          {loadError !== null ? (
-            <DirectoryStateCard variant="error" message={loadError} onRetry={handleRetryLoad} />
-          ) : null}
-
-          {loadError === null && friends.length === 0 ? (
+          {friends.length === 0 ? (
             <DirectoryStateCard variant="empty" onAddFriend={() => setIsAddModalOpen(true)} />
           ) : null}
 
-          {loadError === null && friends.length > 0 && displayedFriends.length === 0 ? (
+          {friends.length > 0 && displayedFriends.length === 0 ? (
             <DirectoryStateCard
               variant="no-matches"
               searchQuery={trimmedQuery}
@@ -215,7 +221,7 @@ export default function HomePage(): ReactElement {
             />
           ) : null}
 
-          {loadError === null && displayedFriends.length > 0 ? (
+          {displayedFriends.length > 0 ? (
             <ul className={styles.friendList} aria-label="Friends directory">
               {displayedFriends.map((friend) => (
                 <li key={friend.id}>
