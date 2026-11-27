@@ -6,28 +6,10 @@
 import { NextResponse } from 'next/server';
 
 import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { resolveSafeNextPath } from '@/lib/supabase/redirect';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
-/**
- * Validates that a post-login redirect target is a safe relative path.
- *
- * Rejects protocol-relative URLs (`//...`) and backslash tricks so callers
- * cannot trigger open redirects.
- *
- * @param candidate Raw `next` query parameter value.
- */
-function resolveSafeNextPath(candidate: string | null): string {
-  if (candidate === null || candidate.length === 0) {
-    return '/';
-  }
-  if (!candidate.startsWith('/') || candidate.startsWith('//')) {
-    return '/';
-  }
-  if (candidate.includes('\\')) {
-    return '/';
-  }
-  return candidate;
-}
+const CALLBACK_FAILED_PATH = '/login?error=auth_callback_failed';
 
 /**
  * Exchanges the Supabase Magic Link `code` query parameter for a cookie
@@ -43,21 +25,23 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   const code = requestUrl.searchParams.get('code');
-  const safeNextPath = resolveSafeNextPath(requestUrl.searchParams.get('next'));
+  const safeNextPath = resolveSafeNextPath(
+    requestUrl.searchParams.get('next'),
+    requestUrl.origin,
+  );
 
   if (code === null || code.trim().length === 0) {
-    return NextResponse.redirect(
-      new URL('/login?error=auth_callback_failed', requestUrl.origin),
-    );
+    return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
   }
 
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.exchangeCodeForSession(code);
-
-  if (error !== null) {
-    return NextResponse.redirect(
-      new URL('/login?error=auth_callback_failed', requestUrl.origin),
-    );
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error !== null) {
+      return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
+    }
+  } catch {
+    return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
   }
 
   return NextResponse.redirect(new URL(safeNextPath, requestUrl.origin));

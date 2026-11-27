@@ -5,121 +5,26 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import {
+  assertAllowedAvatarUpload, assertNonEmptyNoteContent, assertValidNoteDate,
+  buildSupabaseFriendPatch, buildSupabaseNotePatch, extensionFromAvatarMimeType,
+  extractAvatarStoragePath, generateId, mapFriendRow, mapNoteRow,
+  normalizeTag, normalizeValidEmail, requireOk, unwrapRow,
+} from '@/lib/data/repo-helpers';
+import type { FriendRow, NoteRow } from '@/lib/data/repo-helpers';
 import type { KithRepository, MagicLinkResult } from '@/lib/data/repository';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import type {
-  Friend,
-  Note,
-  SessionUser,
-  UpsertFriendInput,
-  UpsertNoteInput,
-} from '@/lib/types';
+import type { Friend, Note, SessionUser, UpsertFriendInput, UpsertNoteInput } from '@/lib/types';
 
 const FRIEND_COLUMNS =
   'id, user_id, first_name, last_name_or_tag, avatar_url, pinned_context, created_at, updated_at';
 const NOTE_COLUMNS =
   'id, user_id, friend_id, content_html, content_text, note_date, is_meetup, created_at, updated_at';
 
-interface ErrorLike {
-  message: string;
-}
-
-interface FriendRow {
-  id: string;
-  user_id: string;
-  first_name: string;
-  last_name_or_tag: string | null;
+interface DeletedAvatarRow {
   avatar_url: string | null;
-  pinned_context: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface NoteRow {
-  id: string;
   user_id: string;
-  friend_id: string;
-  content_html: string;
-  content_text: string;
-  note_date: string;
-  is_meetup: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-interface FriendUpdateRow {
-  first_name?: string;
-  last_name_or_tag?: string | null;
-  avatar_url?: string | null;
-  pinned_context?: string;
-}
-
-interface NoteUpdateRow {
-  content_html?: string;
-  content_text?: string;
-  note_date?: string;
-  is_meetup?: boolean;
-}
-
-function mapFriendRow(row: FriendRow): Friend {
-  return {
-    id: row.id,
-    userId: row.user_id,
-    firstName: row.first_name,
-    lastNameOrTag: row.last_name_or_tag,
-    avatarUrl: row.avatar_url,
-    pinnedContext: row.pinned_context,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function mapNoteRow(row: NoteRow): Note {
-  return {
-    id: row.id,
-    userId: row.user_id,
-    friendId: row.friend_id,
-    contentHtml: row.content_html,
-    contentText: row.content_text,
-    noteDate: row.note_date,
-    isMeetup: row.is_meetup,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function requireOk(error: ErrorLike | null): void {
-  if (error !== null) {
-    throw new Error(error.message);
-  }
-}
-
-function unwrapRow<T>(data: T | null, error: ErrorLike | null, fallback: string): T {
-  requireOk(error);
-  if (data === null) {
-    throw new Error(fallback);
-  }
-  return data;
-}
-
-function normalizeTag(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function extensionFromMimeType(mimeType: string): string {
-  const normalized = mimeType.toLowerCase();
-  if (normalized === 'image/jpeg' || normalized === 'image/jpg') {
-    return 'jpg';
-  }
-  if (normalized === 'image/png') {
-    return 'png';
-  }
-  return 'webp';
 }
 
 /** Supabase-backed implementation of `KithRepository`. */
@@ -134,6 +39,18 @@ export class SupabaseRepository implements KithRepository {
     return this.client;
   }
 
+  private async removeAvatarBestEffort(avatarUrl: string | null, userId: string): Promise<void> {
+    const path = extractAvatarStoragePath(avatarUrl, userId);
+    if (path === null) {
+      return;
+    }
+    try {
+      await this.getClient().storage.from('avatars').remove([path]);
+    } catch {
+      // Best-effort Storage cleanup should never fail profile mutations.
+    }
+  }
+
   /** Returns the currently authenticated Supabase user, or `null`. */
   async getCurrentUser(): Promise<SessionUser | null> {
     const { data, error } = await this.getClient().auth.getUser();
@@ -145,10 +62,7 @@ export class SupabaseRepository implements KithRepository {
 
   /** Sends a Supabase Magic Link email redirecting to `/auth/callback`. */
   async requestMagicLink(email: string, redirectOrigin: string): Promise<MagicLinkResult> {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail.length === 0) {
-      throw new Error('Please enter a valid email address.');
-    }
+    const normalizedEmail = normalizeValidEmail(email);
     const cleanOrigin = redirectOrigin.replace(/\/+$/, '');
     const { error } = await this.getClient().auth.signInWithOtp({
       email: normalizedEmail,
@@ -172,9 +86,7 @@ export class SupabaseRepository implements KithRepository {
   /** Lists all friends owned by the signed-in user. */
   async listFriends(): Promise<Friend[]> {
     const { data, error } = await this.getClient()
-      .from('friends')
-      .select(FRIEND_COLUMNS)
-      .order('created_at', { ascending: false })
+      .from('friends').select(FRIEND_COLUMNS).order('created_at', { ascending: false })
       .overrideTypes<FriendRow[], { merge: false }>();
     requireOk(error);
     return (data ?? []).map(mapFriendRow);
@@ -183,23 +95,21 @@ export class SupabaseRepository implements KithRepository {
   /** Lists all notes owned by the signed-in user across all friends. */
   async listAllNotes(): Promise<Note[]> {
     const { data, error } = await this.getClient()
-      .from('notes')
-      .select(NOTE_COLUMNS)
-      .order('note_date', { ascending: false })
-      .order('created_at', { ascending: false })
+      .from('notes').select(NOTE_COLUMNS)
+      .order('note_date', { ascending: false }).order('created_at', { ascending: false })
       .overrideTypes<NoteRow[], { merge: false }>();
     requireOk(error);
     return (data ?? []).map(mapNoteRow);
   }
 
-  /** Fetches a single friend by ID, or `null` if not found. */
+  /** Fetches a single friend by ID, returning `null` for missing or non-UUID IDs. */
   async getFriendById(friendId: string): Promise<Friend | null> {
     const { data, error } = await this.getClient()
-      .from('friends')
-      .select(FRIEND_COLUMNS)
-      .eq('id', friendId)
-      .maybeSingle()
+      .from('friends').select(FRIEND_COLUMNS).eq('id', friendId).maybeSingle()
       .overrideTypes<FriendRow, { merge: false }>();
+    if (error?.code === '22P02') {
+      return null;
+    }
     requireOk(error);
     return data !== null ? mapFriendRow(data) : null;
   }
@@ -207,11 +117,8 @@ export class SupabaseRepository implements KithRepository {
   /** Lists notes for a single friend ordered newest-first. */
   async listNotesForFriend(friendId: string): Promise<Note[]> {
     const { data, error } = await this.getClient()
-      .from('notes')
-      .select(NOTE_COLUMNS)
-      .eq('friend_id', friendId)
-      .order('note_date', { ascending: false })
-      .order('created_at', { ascending: false })
+      .from('notes').select(NOTE_COLUMNS).eq('friend_id', friendId)
+      .order('note_date', { ascending: false }).order('created_at', { ascending: false })
       .overrideTypes<NoteRow[], { merge: false }>();
     requireOk(error);
     return (data ?? []).map(mapNoteRow);
@@ -231,105 +138,96 @@ export class SupabaseRepository implements KithRepository {
         avatar_url: input.avatarUrl ?? null,
         pinned_context: input.pinnedContext ?? '',
       })
-      .select(FRIEND_COLUMNS)
-      .single()
-      .overrideTypes<FriendRow, { merge: false }>();
+      .select(FRIEND_COLUMNS).single().overrideTypes<FriendRow, { merge: false }>();
     return mapFriendRow(unwrapRow(data, error, 'Failed to create friend.'));
   }
 
-  /** Updates fields on an existing friend profile. */
+  /** Updates a friend profile and cleans up any replaced or removed avatar object. */
   async updateFriend(friendId: string, input: Partial<UpsertFriendInput>): Promise<Friend> {
-    const patch: FriendUpdateRow = {};
-    if (input.firstName !== undefined) {
-      const trimmed = input.firstName.trim();
-      if (trimmed.length === 0) {
-        throw new Error('First name is required.');
+    const patch = buildSupabaseFriendPatch(input);
+    if (Object.keys(patch).length === 0) {
+      const existing = await this.getFriendById(friendId);
+      if (existing === null) {
+        throw new Error('Friend not found.');
       }
-      patch.first_name = trimmed;
+      return existing;
     }
-    if (input.lastNameOrTag !== undefined) {
-      patch.last_name_or_tag = normalizeTag(input.lastNameOrTag);
-    }
-    if (input.avatarUrl !== undefined) {
-      patch.avatar_url = input.avatarUrl;
-    }
-    if (input.pinnedContext !== undefined) {
-      patch.pinned_context = input.pinnedContext;
-    }
+    const previousAvatarUrl = input.avatarUrl !== undefined
+      ? (await this.getFriendById(friendId))?.avatarUrl ?? null
+      : null;
     const { data, error } = await this.getClient()
-      .from('friends')
-      .update(patch)
-      .eq('id', friendId)
-      .select(FRIEND_COLUMNS)
-      .single()
-      .overrideTypes<FriendRow, { merge: false }>();
-    return mapFriendRow(unwrapRow(data, error, 'Failed to update friend.'));
+      .from('friends').update(patch).eq('id', friendId)
+      .select(FRIEND_COLUMNS).single().overrideTypes<FriendRow, { merge: false }>();
+    const updated = mapFriendRow(unwrapRow(data, error, 'Failed to update friend.'));
+    if (previousAvatarUrl !== null && previousAvatarUrl !== updated.avatarUrl) {
+      await this.removeAvatarBestEffort(previousAvatarUrl, updated.userId);
+    }
+    return updated;
   }
 
-  /** Deletes a friend profile (notes cascade via Postgres foreign key). */
+  /** Deletes a friend profile and best-effort removes their avatar from Storage. */
   async deleteFriend(friendId: string): Promise<void> {
-    const { error } = await this.getClient().from('friends').delete().eq('id', friendId);
+    const { data, error } = await this.getClient()
+      .from('friends').delete().eq('id', friendId)
+      .select('avatar_url, user_id').maybeSingle()
+      .overrideTypes<DeletedAvatarRow, { merge: false }>();
     requireOk(error);
+    if (data !== null && data.avatar_url !== null) {
+      await this.removeAvatarBestEffort(data.avatar_url, data.user_id);
+    }
   }
 
-  /** Uploads a resized avatar blob into the user's `avatars` bucket folder. */
+  /** Validates and uploads a resized avatar blob into the user's bucket folder. */
   async uploadAvatar(fileBlob: Blob, mimeType: string): Promise<string> {
+    const safeMime = assertAllowedAvatarUpload(fileBlob, mimeType);
     const user = await this.getCurrentUser();
     if (user === null) {
       throw new Error('You must be signed in to upload an avatar.');
     }
-    const objectPath = `${user.id}/${crypto.randomUUID()}.${extensionFromMimeType(mimeType)}`;
+    const objectPath = `${user.id}/${generateId()}.${extensionFromAvatarMimeType(safeMime)}`;
     const storage = this.getClient().storage.from('avatars');
     const { error } = await storage.upload(objectPath, fileBlob, {
-      contentType: mimeType,
+      contentType: safeMime,
       upsert: false,
     });
     requireOk(error);
     return storage.getPublicUrl(objectPath).data.publicUrl;
   }
 
-  /** Creates a sanitized rich-text note with derived plain-text search body. */
+  /** Creates a sanitized rich-text note with validated date and non-empty text. */
   async createNote(input: UpsertNoteInput): Promise<Note> {
+    assertValidNoteDate(input.noteDate);
     const contentHtml = sanitizeNoteHtml(input.contentHtml);
+    const contentText = htmlToPlainText(contentHtml);
+    assertNonEmptyNoteContent(contentText);
     const { data, error } = await this.getClient()
       .from('notes')
       .insert({
         friend_id: input.friendId,
         content_html: contentHtml,
-        content_text: htmlToPlainText(contentHtml),
+        content_text: contentText,
         note_date: input.noteDate,
         is_meetup: input.isMeetup,
       })
-      .select(NOTE_COLUMNS)
-      .single()
-      .overrideTypes<NoteRow, { merge: false }>();
+      .select(NOTE_COLUMNS).single().overrideTypes<NoteRow, { merge: false }>();
     return mapNoteRow(unwrapRow(data, error, 'Failed to create note.'));
   }
 
-  /** Updates an existing note, re-sanitizing HTML when content changes. */
+  /** Updates an existing note, re-sanitizing and validating modified fields. */
   async updateNote(
     noteId: string,
     input: Partial<Omit<UpsertNoteInput, 'friendId'>>,
   ): Promise<Note> {
-    const patch: NoteUpdateRow = {};
-    if (input.contentHtml !== undefined) {
-      const sanitizedHtml = sanitizeNoteHtml(input.contentHtml);
-      patch.content_html = sanitizedHtml;
-      patch.content_text = htmlToPlainText(sanitizedHtml);
-    }
-    if (input.noteDate !== undefined) {
-      patch.note_date = input.noteDate;
-    }
-    if (input.isMeetup !== undefined) {
-      patch.is_meetup = input.isMeetup;
+    const patch = buildSupabaseNotePatch(input);
+    if (Object.keys(patch).length === 0) {
+      const { data, error } = await this.getClient()
+        .from('notes').select(NOTE_COLUMNS).eq('id', noteId).maybeSingle()
+        .overrideTypes<NoteRow, { merge: false }>();
+      return mapNoteRow(unwrapRow(data, error, 'Note not found.'));
     }
     const { data, error } = await this.getClient()
-      .from('notes')
-      .update(patch)
-      .eq('id', noteId)
-      .select(NOTE_COLUMNS)
-      .single()
-      .overrideTypes<NoteRow, { merge: false }>();
+      .from('notes').update(patch).eq('id', noteId)
+      .select(NOTE_COLUMNS).single().overrideTypes<NoteRow, { merge: false }>();
     return mapNoteRow(unwrapRow(data, error, 'Failed to update note.'));
   }
 

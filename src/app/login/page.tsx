@@ -5,96 +5,37 @@
 
 'use client';
 
-import { AlertCircle, BookHeart, MailCheck, Sparkles } from 'lucide-react';
+import { AlertCircle, BookHeart } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
 import { getRepository } from '@/lib/data/get-repository';
+import { isValidEmailAddress } from '@/lib/data/repo-helpers';
 
+import { ConfirmationCard } from './confirmation-card';
 import styles from './login.module.css';
 
 const AUTH_CALLBACK_ERROR =
   'That sign-in link has expired or could not be verified. Please request a fresh magic link.';
-
-interface ConfirmationCardProps {
-  email: string;
-  isPreviewMode: boolean;
-  completingPreview: boolean;
-  onOpenSimulatedLink: () => void;
-  onResetEmail: () => void;
-}
+const INVALID_EMAIL_ERROR =
+  'Please enter a valid email address (for example, name@example.com).';
 
 function getErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
+  return err instanceof Error && err.message.trim().length > 0 ? err.message : fallback;
+}
+
+function clearAuthCallbackQuery(): void {
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('error')) {
+    window.history.replaceState(null, '', '/login');
   }
-  return fallback;
 }
 
-function ConfirmationCard({
-  email,
-  isPreviewMode,
-  completingPreview,
-  onOpenSimulatedLink,
-  onResetEmail,
-}: ConfirmationCardProps): ReactNode {
-  const heading = isPreviewMode ? 'Your magic link is ready' : 'Check your inbox';
-
-  return (
-    <div className={styles.confirmationBox} role="status" aria-live="polite">
-      <div className={styles.confirmationIcon} aria-hidden="true">
-        <MailCheck size={22} strokeWidth={1.85} />
-      </div>
-      <h2 className={`serif-heading ${styles.confirmationHeading}`}>{heading}</h2>
-      <p className={styles.confirmationBody}>
-        {isPreviewMode ? (
-          <>
-            Local Preview Mode prepared a simulated sign-in link for{' '}
-            <span className={styles.emailHighlight}>{email}</span>.
-          </>
-        ) : (
-          <>
-            We sent a one-time sign-in link to{' '}
-            <span className={styles.emailHighlight}>{email}</span>. Open it on this
-            device to continue.
-          </>
-        )}
-      </p>
-
-      <div className={styles.confirmationActions}>
-        {isPreviewMode && (
-          <button
-            id="demo-magic-link-button"
-            type="button"
-            className={`btn btn-primary ${styles.fullWidthButton}`}
-            onClick={onOpenSimulatedLink}
-            disabled={completingPreview}
-          >
-            <Sparkles size={17} aria-hidden="true" />
-            {completingPreview ? 'Opening journal…' : 'Open Simulated Magic Link'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          className={`btn btn-ghost ${styles.fullWidthButton}`}
-          onClick={onResetEmail}
-          disabled={completingPreview}
-        >
-          Use a different email
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Renders the Kith Magic Link sign-in screen and redirects signed-in users to `/`.
- */
+/** Renders the Kith Magic Link sign-in screen and redirects signed-in users to `/`. */
 export default function LoginPage(): ReactNode {
   const router = useRouter();
   const repo = getRepository();
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
 
   const [checkingSession, setCheckingSession] = useState<boolean>(true);
   const [email, setEmail] = useState<string>('');
@@ -105,8 +46,7 @@ export default function LoginPage(): ReactNode {
 
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('error') === 'auth_callback_failed') {
+    if (new URLSearchParams(window.location.search).get('error') === 'auth_callback_failed') {
       setErrorMessage(AUTH_CALLBACK_ERROR);
     }
 
@@ -131,14 +71,23 @@ export default function LoginPage(): ReactNode {
     };
   }, [repo, router]);
 
-  async function handleRequestMagicLink(
-    event: FormEvent<HTMLFormElement>,
-  ): Promise<void> {
+  function handleEmailChange(nextValue: string): void {
+    setEmail(nextValue);
+    clearAuthCallbackQuery();
+    if (errorMessage !== null) {
+      setErrorMessage(null);
+    }
+  }
+
+  async function handleRequestMagicLink(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    clearAuthCallbackQuery();
     setErrorMessage(null);
+
     const trimmed = email.trim();
-    if (trimmed.length === 0) {
-      setErrorMessage('Please enter your email address.');
+    if (!isValidEmailAddress(trimmed)) {
+      setErrorMessage(INVALID_EMAIL_ERROR);
+      emailInputRef.current?.focus();
       return;
     }
 
@@ -147,9 +96,7 @@ export default function LoginPage(): ReactNode {
       const result = await repo.requestMagicLink(trimmed, window.location.origin);
       setSentEmail(result.email);
     } catch (err: unknown) {
-      setErrorMessage(
-        getErrorMessage(err, 'Could not send a magic link. Please try again.'),
-      );
+      setErrorMessage(getErrorMessage(err, 'Could not send a magic link. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -171,6 +118,7 @@ export default function LoginPage(): ReactNode {
   }
 
   function handleResetEmail(): void {
+    clearAuthCallbackQuery();
     setSentEmail(null);
     setErrorMessage(null);
   }
@@ -201,7 +149,7 @@ export default function LoginPage(): ReactNode {
         </header>
 
         {errorMessage !== null && (
-          <div className={styles.alertError} role="alert">
+          <div id="login-error" className={styles.alertError} role="alert">
             <AlertCircle size={18} className={styles.alertIcon} aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
@@ -214,6 +162,7 @@ export default function LoginPage(): ReactNode {
                 Email address
               </label>
               <input
+                ref={emailInputRef}
                 id="login-email-input"
                 name="email"
                 type="email"
@@ -222,7 +171,9 @@ export default function LoginPage(): ReactNode {
                 placeholder="you@example.com"
                 className="text-input"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => handleEmailChange(event.target.value)}
+                aria-invalid={errorMessage !== null}
+                aria-describedby={errorMessage !== null ? 'login-error' : undefined}
                 disabled={submitting}
                 required
               />
@@ -255,8 +206,8 @@ export default function LoginPage(): ReactNode {
           <aside className={styles.previewNotice} aria-label="Local Preview Mode">
             <span className={styles.previewBadge}>Local Preview Mode</span>
             <span>
-              Supabase credentials are not configured, so Kith saves your journal
-              locally in this browser with sample friends to explore right away.
+              Your journal saves right in this browser with sample friends ready to explore — no
+              account needed.
             </span>
           </aside>
         )}

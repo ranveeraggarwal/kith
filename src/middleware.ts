@@ -5,23 +5,13 @@
  */
 
 import { createServerClient } from '@supabase/ssr';
-import type { CookieOptions } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 import { getSupabaseCredentials } from '@/lib/supabase/config';
+import type { CookieToSet } from '@/lib/supabase/config';
 
-interface CookieToSet {
-  name: string;
-  value: string;
-  options: CookieOptions;
-}
-
-/**
- * Returns `true` when the request path requires an authenticated session.
- *
- * @param pathname Normalized URL pathname from the incoming request.
- */
+/** Returns `true` when the request path requires an authenticated session. */
 function isProtectedPath(pathname: string): boolean {
   return (
     pathname === '/' ||
@@ -30,12 +20,7 @@ function isProtectedPath(pathname: string): boolean {
   );
 }
 
-/**
- * Builds a redirect response while preserving any refreshed auth cookies.
- *
- * @param targetUrl Absolute destination URL for the redirect.
- * @param sourceResponse Response that may carry refreshed Set-Cookie headers.
- */
+/** Builds a redirect response while preserving any refreshed auth cookies. */
 function buildRedirectWithCookies(
   targetUrl: URL,
   sourceResponse: NextResponse,
@@ -78,9 +63,13 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let user: unknown = null;
+  try {
+    const result = await supabase.auth.getUser();
+    user = result.data.user;
+  } catch {
+    user = null;
+  }
 
   const { pathname } = request.nextUrl;
 
@@ -101,9 +90,9 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   return response;
 }
 
-/** Route matcher excluding Next.js internals, manifest, and static images. */
+/** Route matcher excluding Next.js internals, auth callback, manifest, and static images. */
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    '/((?!_next/static|_next/image|auth/callback|favicon\\.ico|icon\\.svg|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };

@@ -1,11 +1,12 @@
 /**
  * @fileoverview Singleton factory returning the active `KithRepository`
- * adapter for either live Supabase mode or automatic Local Preview Mode.
+ * adapter and a shared sign-out helper that clears local note drafts.
  */
 
 import { DemoRepository } from '@/lib/data/demo-repo';
 import type { KithRepository } from '@/lib/data/repository';
 import { SupabaseRepository } from '@/lib/data/supabase-repo';
+import { clearAllNoteDrafts } from '@/lib/drafts';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 
 let cachedRepository: KithRepository | null = null;
@@ -23,4 +24,13 @@ export function getRepository(): KithRepository {
     }
   }
   return cachedRepository;
+}
+
+/**
+ * Signs out the active session and clears all local note drafts so unsaved
+ * personal notes are never left behind on shared devices.
+ */
+export async function signOutAndClearLocalData(): Promise<void> {
+  await getRepository().signOut();
+  clearAllNoteDrafts();
 }

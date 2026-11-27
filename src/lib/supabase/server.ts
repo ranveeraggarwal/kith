@@ -4,17 +4,11 @@
  */
 
 import { createServerClient } from '@supabase/ssr';
-import type { CookieOptions } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 
 import { getSupabaseCredentials } from '@/lib/supabase/config';
-
-interface CookieToSet {
-  name: string;
-  value: string;
-  options: CookieOptions;
-}
+import type { CookieToSet } from '@/lib/supabase/config';
 
 /**
  * Creates a Supabase client backed by the incoming Next.js request cookies.
