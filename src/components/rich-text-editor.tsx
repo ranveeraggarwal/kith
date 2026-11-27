@@ -107,7 +107,10 @@ export function RichTextEditor({
         return false;
       },
     },
-    onUpdate: ({ editor: activeEditor }) => {
+    onUpdate: ({ editor: activeEditor, transaction }) => {
+      if (!transaction.docChanged) {
+        return;
+      }
       const nextHtml = activeEditor.getHTML();
       lastEmittedHtmlRef.current = nextHtml;
       onChangeRef.current(nextHtml);
@@ -132,7 +135,7 @@ export function RichTextEditor({
 
   useEffect(() => {
     if (editor !== null) {
-      editor.setEditable(!disabled);
+      editor.setEditable(!disabled, false);
     }
   }, [editor, disabled]);
 

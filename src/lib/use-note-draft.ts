@@ -14,8 +14,10 @@ import {
   loadNoteDraft,
   saveNoteDraft,
 } from '@/lib/drafts';
-import { isEmptyNoteHtml } from '@/lib/sanitize';
+import { isEmptyNoteHtml, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Note } from '@/lib/types';
+
+const SINGLE_LI_PARAGRAPH_PATTERN = /<li><p>((?:(?!<\/?p>)[\s\S])*?)<\/p><\/li>/g;
 
 /** Current editable note draft fields. */
 export interface NoteDraftFields {
@@ -35,7 +37,13 @@ export interface UseNoteDraftResult {
   markSavedAndClear: () => void;
 }
 
-function matchesInitialNote(
+/** Normalizes sanitized note HTML for equivalence checks across TipTap serialization. */
+export function normalizeComparableNoteHtml(html: string): string {
+  return sanitizeNoteHtml(html).replace(SINGLE_LI_PARAGRAPH_PATTERN, '<li>$1</li>');
+}
+
+/** Reports whether draft fields match an existing saved note without semantic changes. */
+export function matchesInitialNote(
   fields: NoteDraftFields,
   initialNote: Note | null,
 ): boolean {
@@ -43,23 +51,26 @@ function matchesInitialNote(
     return false;
   }
   return (
-    fields.contentHtml === initialNote.contentHtml &&
+    normalizeComparableNoteHtml(fields.contentHtml) ===
+      normalizeComparableNoteHtml(initialNote.contentHtml) &&
     fields.noteDate === initialNote.noteDate &&
     fields.isMeetup === initialNote.isMeetup
   );
 }
 
-function persistOrClearDraft(
+/** Persists a modified draft or clears storage when empty or equal to the initial note. */
+export function persistOrClearDraft(
   friendId: string,
   noteId: string | null,
   fields: NoteDraftFields,
   initialNote: Note | null,
+  storage?: Storage,
 ): void {
   if (isEmptyNoteHtml(fields.contentHtml) || matchesInitialNote(fields, initialNote)) {
-    clearNoteDraft(friendId, noteId);
+    clearNoteDraft(friendId, noteId, storage);
     return;
   }
-  saveNoteDraft(friendId, noteId, fields);
+  saveNoteDraft(friendId, noteId, fields, storage);
 }
 
 /**
@@ -74,7 +85,7 @@ export function useNoteDraft(
 
   const [initial] = useState<{ fields: NoteDraftFields; restored: boolean }>(() => {
     const saved = loadNoteDraft(friendId, noteId);
-    if (saved !== null) {
+    if (saved !== null && !matchesInitialNote(saved, initialNote)) {
       return {
         fields: {
           contentHtml: saved.contentHtml,
@@ -127,11 +138,24 @@ export function useNoteDraft(
   }, [friendId, noteId, initialNote]);
 
   function updateFields(patch: Partial<NoteDraftFields>): void {
-    skipFlushRef.current = false;
     const next: NoteDraftFields = { ...latestRef.current, ...patch };
+    if (
+      next.contentHtml === latestRef.current.contentHtml &&
+      next.noteDate === latestRef.current.noteDate &&
+      next.isMeetup === latestRef.current.isMeetup
+    ) {
+      return;
+    }
     latestRef.current = next;
-    isDirtyRef.current = true;
     setFields(next);
+    if (matchesInitialNote(next, initialNote)) {
+      clearNoteDraft(friendId, noteId);
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      return;
+    }
+    skipFlushRef.current = false;
+    isDirtyRef.current = true;
     setIsDirty(true);
   }
 

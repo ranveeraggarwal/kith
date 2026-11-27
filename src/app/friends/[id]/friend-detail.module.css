@@ -176,15 +176,18 @@
 
 .emptyTitle {
   margin: 0;
+  max-width: 100%;
   font-size: 1.25rem;
   color: var(--ink-primary);
+  overflow-wrap: anywhere;
 }
 
 .emptyDescription {
   margin: 0 0 6px;
-  max-width: 360px;
+  max-width: min(360px, 100%);
   font-size: 0.9375rem;
   color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 
 .notFoundCard {
