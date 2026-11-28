@@ -40,7 +40,7 @@ vi.mock('@supabase/ssr', () => ({
   }),
 }));
 
-import { proxy } from '@/proxy';
+import { config, proxy } from '@/proxy';
 
 const SUPABASE_URL = 'https://kith-test.supabase.co';
 const SUPABASE_KEY = 'test-anon-key';
@@ -90,9 +90,7 @@ describe('proxy', () => {
     expect(response.status).toBe(200);
     expect(nonce).not.toBeNull();
     expect(response.headers.get('x-middleware-request-x-nonce')).toBe(nonce);
-    expect(
-      response.headers.get('x-middleware-request-content-security-policy'),
-    ).toBe(responseCsp);
+    expect(response.headers.get('x-middleware-request-content-security-policy')).toBe(responseCsp);
     expect(responseCsp).not.toContain('upgrade-insecure-requests');
   });
 
@@ -109,12 +107,8 @@ describe('proxy', () => {
     expect(blocked.headers.get('content-security-policy')).toContain("'nonce-");
     expect(blocked.headers.get('x-frame-options')).toBe('DENY');
     expect(blocked.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(blocked.headers.get('referrer-policy')).toBe(
-      'strict-origin-when-cross-origin',
-    );
-    expect(blocked.headers.get('permissions-policy')).toBe(
-      'camera=(), microphone=(), geolocation=()',
-    );
+    expect(blocked.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(blocked.headers.get('permissions-policy')).toBe('camera=(), microphone=(), geolocation=()');
 
     vi.stubEnv('NEXT_PUBLIC_KITH_ALLOW_PREVIEW', '1');
     const allowed = await proxy(new NextRequest(`${APP_ORIGIN}/`));
@@ -129,22 +123,16 @@ describe('proxy', () => {
     const response = await proxy(new NextRequest(`${APP_ORIGIN}/`));
     expect(response.status).toBe(307);
     expect(response.headers.get('location')).toBe(`${APP_ORIGIN}/login`);
-    expect(response.headers.get('content-security-policy')).toContain(
-      SUPABASE_URL,
-    );
+    expect(response.headers.get('content-security-policy')).toContain(SUPABASE_URL);
   });
 
   it('preserves deep-link path and query string in next when redirecting unauthenticated users', async () => {
     stubSupabaseEnv();
     mockGetUser.mockResolvedValue({ data: { user: null } });
 
-    const response = await proxy(
-      new NextRequest(`${APP_ORIGIN}/friends/abc?tab=notes`),
-    );
+    const response = await proxy(new NextRequest(`${APP_ORIGIN}/friends/abc?tab=notes`));
     expect(response.status).toBe(307);
-    expect(response.headers.get('location')).toBe(
-      `${APP_ORIGIN}/login?next=%2Ffriends%2Fabc%3Ftab%3Dnotes`,
-    );
+    expect(response.headers.get('location')).toBe(`${APP_ORIGIN}/login?next=%2Ffriends%2Fabc%3Ftab%3Dnotes`);
     expect(response.headers.get('content-security-policy')).toContain("'nonce-");
   });
 
@@ -155,21 +143,13 @@ describe('proxy', () => {
     const bareLogin = await proxy(new NextRequest(`${APP_ORIGIN}/login`));
     expect(bareLogin.headers.get('location')).toBe(`${APP_ORIGIN}/`);
 
-    const deepLink = await proxy(
-      new NextRequest(`${APP_ORIGIN}/login?next=%2Ffriends%2Fabc%3Ftab%3Dnotes`),
-    );
-    expect(deepLink.headers.get('location')).toBe(
-      `${APP_ORIGIN}/friends/abc?tab=notes`,
-    );
+    const deepLink = await proxy(new NextRequest(`${APP_ORIGIN}/login?next=%2Ffriends%2Fabc%3Ftab%3Dnotes`));
+    expect(deepLink.headers.get('location')).toBe(`${APP_ORIGIN}/friends/abc?tab=notes`);
 
-    const openRedirect = await proxy(
-      new NextRequest(`${APP_ORIGIN}/login?next=%2F%2Fevil.com`),
-    );
+    const openRedirect = await proxy(new NextRequest(`${APP_ORIGIN}/login?next=%2F%2Fevil.com`));
     expect(openRedirect.headers.get('location')).toBe(`${APP_ORIGIN}/`);
 
-    const loginLoop = await proxy(
-      new NextRequest(`${APP_ORIGIN}/login?next=%2Flogin`),
-    );
+    const loginLoop = await proxy(new NextRequest(`${APP_ORIGIN}/login?next=%2Flogin`));
     expect(loginLoop.headers.get('location')).toBe(`${APP_ORIGIN}/`);
   });
 
@@ -227,5 +207,33 @@ describe('proxy', () => {
     expect(redirect.cookies.get('cookie-a')).toMatchObject({ value: 'val-a', httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 });
     expect(redirect.cookies.get('cookie-b')).toMatchObject({ value: 'val-b', httpOnly: true, secure: true, sameSite: 'strict', maxAge: 7200 });
     expect(redirect.headers.get('content-security-policy')).toContain("'nonce-");
+  });
+
+  it('matches dynamic /friends/[id] paths ending in image extensions while excluding Next.js internals and icons', () => {
+    expect(config.matcher).toHaveLength(1);
+    const matcherRegex = new RegExp(`^${config.matcher[0]}$`);
+
+    const matchedPaths = [
+      '/',
+      '/login',
+      '/friends/demo-friend-maya',
+      '/friends/anything.png',
+      '/friends/anything.svg',
+    ];
+    for (const pathname of matchedPaths) {
+      expect(matcherRegex.test(pathname), `expected matcher to include ${pathname}`).toBe(true);
+    }
+
+    const excludedPaths = [
+      '/_next/static/chunk.js',
+      '/_next/image',
+      '/auth/callback',
+      '/favicon.ico',
+      '/icon.svg',
+      '/manifest.webmanifest',
+    ];
+    for (const pathname of excludedPaths) {
+      expect(matcherRegex.test(pathname), `expected matcher to exclude ${pathname}`).toBe(false);
+    }
   });
 });

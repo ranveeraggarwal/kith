@@ -111,7 +111,7 @@ function FriendFormModalContent(
         resolvedAvatarUrl = await onUploadAvatar(draft.stagedAvatar.blob, draft.stagedAvatar.mimeType);
         setDraft((prev) => ({ ...prev, avatarUrl: resolvedAvatarUrl, stagedAvatar: null }));
       }
-      await onSubmit(buildUpsertFriendInput(draft, resolvedAvatarUrl));
+      await onSubmit(buildUpsertFriendInput(draft, resolvedAvatarUrl, initialFriend));
       onClose();
     } catch (error: unknown) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to save friend. Please try again.');

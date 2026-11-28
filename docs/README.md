@@ -84,8 +84,13 @@ kith/
 │       ├── supabase/                # Browser/server SSR clients, config guards & redirect checks
 │       ├── data/                    # KithRepository interface, avatar signed URLs, Supabase & Demo adapters
 │       └── __tests__/               # Vitest unit test suite
+├── .github/
+│   └── workflows/
+│       └── ci.yml                   # GitHub Actions audit, unit, lint, typecheck, build & E2E CI
+├── e2e/                             # Playwright opaque-box E2E tests (mobile & desktop)
 ├── .env.example                     # Required environment variable template
 ├── package.json
+├── playwright.config.ts             # Playwright browser verification configuration
 ├── tsconfig.json
 └── vitest.config.ts
 ```
