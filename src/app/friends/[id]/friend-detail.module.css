@@ -1,0 +1,249 @@
+/* Styles for the Friend Detail page, profile header, timeline, and FAB. */
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 12px;
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 10px 0 4px;
+  margin-left: -4px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.backLink:hover {
+  background-color: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.profileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 16px;
+}
+
+@media (min-width: 640px) {
+  .profileCard {
+    padding: 20px 22px;
+  }
+}
+
+.profileTop {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.identity {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.friendName {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.15;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.friendTag {
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.statsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.noteCount {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.profileActions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.editActionBtn {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.deleteActionBtn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 14px;
+  font-size: 0.875rem;
+  background-color: transparent;
+  color: var(--danger-ink);
+  border-color: var(--border-subtle);
+}
+
+.deleteActionBtn:hover:not(:disabled),
+.deleteActionBtn:focus-visible {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-ink);
+}
+
+@media (min-width: 640px) {
+  .editActionBtn {
+    flex: 0 0 auto;
+  }
+}
+
+.timelineSection {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.timelineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.timelineControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orderButton {
+  padding: 0 12px;
+  font-size: 0.875rem;
+}
+
+.desktopNewNoteBtn {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .desktopNewNoteBtn {
+    display: inline-flex;
+  }
+}
+
+.notesList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 20px;
+  text-align: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  max-width: 100%;
+  font-size: 1.25rem;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.emptyDescription {
+  margin: 0 0 6px;
+  max-width: min(360px, 100%);
+  font-size: 0.9375rem;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.notFoundCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 24px;
+  margin-top: 24px;
+  text-align: center;
+}
+
+.notFoundTitle {
+  margin: 0;
+  font-size: 1.6rem;
+  color: var(--ink-primary);
+}
+
+.notFoundBody {
+  margin: 0 0 8px;
+  max-width: 380px;
+  font-size: 0.9375rem;
+  color: var(--ink-secondary);
+}
+
+.fab {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+  box-shadow: var(--shadow-modal);
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.fab:hover {
+  background-color: var(--accent-primary-hover);
+  transform: translateY(-1px);
+}
+
+.fab:active {
+  transform: scale(0.96);
+}
+
+@media (min-width: 820px) {
+  .fab {
+    right: max(24px, calc((100vw - 680px) / 2 - 76px));
+    bottom: 28px;
+  }
+}

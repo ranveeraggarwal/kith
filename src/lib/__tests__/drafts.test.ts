@@ -15,6 +15,12 @@ import {
   loadNoteDraft,
   saveNoteDraft,
 } from '@/lib/drafts';
+import type { Note } from '@/lib/types';
+import {
+  matchesInitialNote,
+  normalizeComparableNoteHtml,
+  persistOrClearDraft,
+} from '@/lib/use-note-draft';
 
 /** Creates an in-memory Storage implementation for deterministic tests. */
 function createMemoryStorage(): Storage {
@@ -275,5 +281,68 @@ describe('saveNoteDraft, loadNoteDraft, and clearNoteDraft', () => {
     expect(() => clearNoteDraft('friend-1', null, throwingStorage)).not.toThrow();
     expect(() => clearFriendNoteDrafts('friend-1', throwingStorage)).not.toThrow();
     expect(() => clearAllNoteDrafts(throwingStorage)).not.toThrow();
+  });
+});
+
+describe('matchesInitialNote and persistOrClearDraft', () => {
+  const existingNote: Note = {
+    id: 'note-1',
+    userId: 'user-1',
+    friendId: 'friend-1',
+    contentHtml: '<p>Lunch with <strong>Sam</strong>.</p><ul><li>Ask about studio</li></ul>',
+    contentText: 'Lunch with Sam. Ask about studio',
+    noteDate: '2026-11-27',
+    isMeetup: true,
+    createdAt: '2026-11-27T12:00:00.000Z',
+    updatedAt: '2026-11-27T12:00:00.000Z',
+  };
+
+  it('treats TipTap-serialized list paragraphs and normalized tags as unchanged and never persists a draft', () => {
+    const storage = createMemoryStorage();
+    const tiptapEquivalentHtml =
+      '<p>Lunch with <b class="x">Sam</b>.</p><ul><li><p>Ask about studio</p></li></ul>';
+
+    expect(normalizeComparableNoteHtml(tiptapEquivalentHtml)).toBe(
+      normalizeComparableNoteHtml(existingNote.contentHtml),
+    );
+    expect(
+      matchesInitialNote(
+        { contentHtml: tiptapEquivalentHtml, noteDate: '2026-11-27', isMeetup: true },
+        existingNote,
+      ),
+    ).toBe(true);
+
+    persistOrClearDraft(
+      'friend-1',
+      'note-1',
+      { contentHtml: tiptapEquivalentHtml, noteDate: '2026-11-27', isMeetup: true },
+      existingNote,
+      storage,
+    );
+    expect(storage.getItem('kith:draft:friend-1:note-1')).toBeNull();
+  });
+
+  it('persists genuinely modified existing notes and clears the draft when reverted', () => {
+    const storage = createMemoryStorage();
+
+    persistOrClearDraft(
+      'friend-1',
+      'note-1',
+      { contentHtml: '<p>Updated note text</p>', noteDate: '2026-11-27', isMeetup: true },
+      existingNote,
+      storage,
+    );
+    expect(loadNoteDraft('friend-1', 'note-1', storage)?.contentHtml).toBe(
+      '<p>Updated note text</p>',
+    );
+
+    persistOrClearDraft(
+      'friend-1',
+      'note-1',
+      { contentHtml: existingNote.contentHtml, noteDate: '2026-11-27', isMeetup: true },
+      existingNote,
+      storage,
+    );
+    expect(storage.getItem('kith:draft:friend-1:note-1')).toBeNull();
   });
 });

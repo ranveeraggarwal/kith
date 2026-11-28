@@ -1,0 +1,81 @@
+/* Styles for the inline-editable PinnedContextCard on friend detail pages. */
+
+.card {
+  padding: 14px 16px;
+}
+
+.emptyPrompt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.9375rem;
+  text-align: left;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.emptyPrompt:hover {
+  background-color: var(--bg-subtle);
+  border-color: var(--accent-primary);
+  color: var(--ink-primary);
+}
+
+.emptyIcon {
+  flex-shrink: 0;
+  color: var(--accent-primary);
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.editButton {
+  min-height: 44px;
+  padding: 0 10px;
+  margin: -8px -10px -8px 0;
+  font-size: 0.8125rem;
+}
+
+.bodyText {
+  margin: 0;
+  padding: 4px 0 0;
+  color: var(--ink-primary);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
