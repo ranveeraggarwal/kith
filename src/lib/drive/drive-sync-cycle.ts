@@ -78,6 +78,7 @@ export async function runDriveSyncCycle(
   const syncLocalIso = new Date().toISOString();
   let mustUpload = initialMeta.dirty || linkedAvatars || migratedFromVisibleFolder;
 
+  const mergedDuplicateFileIds: string[] = [];
   for (const dupId of journalFiles.duplicateFileIds) {
     try {
       const dupDownloaded = await downloadDriveJournal(accessToken, dupId, fetchImpl, signal);
@@ -93,8 +94,9 @@ export async function runDriveSyncCycle(
         remoteDataArrived = true;
       }
       mustUpload = true;
+      mergedDuplicateFileIds.push(dupId);
     } catch {
-      // Skip unreadable duplicates rather than blocking canonical sync.
+      // Preserve unreadable/failed duplicates untouched so no edits are permanently lost.
     }
   }
 
@@ -186,7 +188,7 @@ export async function runDriveSyncCycle(
     }
   }
 
-  for (const dupId of journalFiles.duplicateFileIds) {
+  for (const dupId of mergedDuplicateFileIds) {
     await deleteAppDataFileBestEffort(accessToken, dupId, fetchImpl, signal);
   }
 

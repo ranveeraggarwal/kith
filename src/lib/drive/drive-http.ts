@@ -5,6 +5,8 @@
 
 export const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 export const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
+/** Built-in Google Drive parent/space alias for the hidden app-private folder. */
+export const APP_DATA_FOLDER_ID = 'appDataFolder';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RETRY_ATTEMPTS = 3;
@@ -196,7 +198,7 @@ export async function queryMatchingFiles(
     fields: 'files(id,name,createdTime,parents)',
     orderBy: 'createdTime asc',
     pageSize: '20',
-    spaces: 'appDataFolder',
+    spaces: APP_DATA_FOLDER_ID,
   });
   const response = await driveFetch(
     `${DRIVE_FILES_URL}?${params.toString()}`,

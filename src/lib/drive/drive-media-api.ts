@@ -6,11 +6,13 @@
 
 import { assertAllowedAvatarUpload } from '@/lib/data/repo-helpers';
 import {
+  AvatarCorruptedError,
   openAvatarEnvelope,
   openJournalEnvelope,
   sealAvatarEnvelope,
 } from '@/lib/drive/drive-envelope';
 import {
+  APP_DATA_FOLDER_ID,
   buildMultipartBody,
   DRIVE_FILES_URL,
   DRIVE_UPLOAD_URL,
@@ -22,7 +24,39 @@ import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const UPLOAD_TIMEOUT_MS = 30_000;
 const JOURNAL_FILE_NAME = 'journal.json';
-const APP_DATA_PARENT = 'appDataFolder';
+
+function detectImageMimeType(bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
 
 function parseVersionNum(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -167,7 +201,7 @@ export async function uploadDriveAvatar(
   const { body, contentType } = buildMultipartBody(
     {
       name: opaqueName,
-      parents: [APP_DATA_PARENT],
+      parents: [APP_DATA_FOLDER_ID],
       mimeType: 'application/octet-stream',
       appProperties: { kithRole: 'avatar' },
     },
@@ -196,7 +230,11 @@ export async function uploadDriveAvatar(
   return json.id;
 }
 
-/** Downloads, decrypts, and validates a friend avatar image Blob from `appDataFolder`. */
+/**
+ * Downloads, decrypts, and validates a friend avatar image Blob from `appDataFolder`.
+ * Returns `null` when the file is missing (404) or permanently unreadable/corrupted
+ * so callers stop re-fetching it on subsequent syncs.
+ */
 export async function downloadDriveAvatar(
   accessToken: string,
   fileId: string,
@@ -218,12 +256,27 @@ export async function downloadDriveAvatar(
   }
   const rawBlob = await response.blob();
   const encryptedBytes = new Uint8Array(await rawBlob.arrayBuffer());
-  const decryptedBytes = await openAvatarEnvelope(encryptedBytes);
+  let decryptedBytes: Uint8Array;
+  try {
+    decryptedBytes = await openAvatarEnvelope(encryptedBytes);
+  } catch (error: unknown) {
+    if (error instanceof AvatarCorruptedError) {
+      return null;
+    }
+    throw error;
+  }
   const copy = new ArrayBuffer(decryptedBytes.byteLength);
   new Uint8Array(copy).set(decryptedBytes);
-  const candidateMime = expectedMimeType ?? (rawBlob.type.startsWith('image/') ? rawBlob.type : 'image/webp');
+  const detectedMime = detectImageMimeType(decryptedBytes);
+  const candidateMime =
+    detectedMime ?? expectedMimeType ?? (rawBlob.type.startsWith('image/') ? rawBlob.type : 'image/webp');
   const candidateBlob = new Blob([copy], { type: candidateMime });
-  const safeMime = assertAllowedAvatarUpload(candidateBlob, candidateMime);
+  let safeMime: string;
+  try {
+    safeMime = assertAllowedAvatarUpload(candidateBlob, candidateMime);
+  } catch {
+    return null;
+  }
   const safeBlob =
     candidateBlob.type === safeMime ? candidateBlob : new Blob([copy], { type: safeMime });
   return { blob: safeBlob, mimeType: safeMime };

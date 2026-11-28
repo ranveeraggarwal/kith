@@ -9,6 +9,7 @@ import {
   sealJournalEnvelope,
 } from '@/lib/drive/drive-envelope';
 import {
+  APP_DATA_FOLDER_ID,
   buildMultipartBody,
   DRIVE_FILES_URL,
   DRIVE_UPLOAD_URL,
@@ -22,10 +23,7 @@ import { uploadJournalResumable } from '@/lib/drive/drive-media-api';
 import { JournalCorruptedError } from '@/lib/drive/journal-types';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
-export { DriveUnauthorizedError };
-
-/** Built-in Google Drive parent alias for the hidden app-private folder. */
-export const APP_DATA_FOLDER_ID = 'appDataFolder';
+export { APP_DATA_FOLDER_ID, DriveUnauthorizedError };
 
 const JOURNAL_FILE_NAME = 'journal.json';
 const UPLOAD_TIMEOUT_MS = 30_000;

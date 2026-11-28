@@ -39,11 +39,16 @@ export default function PrivacyPage(): ReactElement {
           </p>
           <p>
             Before upload, Kith wraps your synced journal and avatar binaries in AES-256-GCM
-            envelopes with a fresh random per-file key so no readable friend names or notes sit in
-            Drive storage (note: because the per-file key is stored inside the envelope for
+            envelopes with a fresh random per-file key so Kith never writes readable friend names or
+            notes into Drive (note: because the per-file key is stored inside the envelope for
             passwordless multi-device sync, this is not passphrase-based zero-knowledge E2EE against
-            Google itself). You can disconnect Google Drive—and optionally erase local browser
-            data—at any time from the header menu, or revoke access in your Google Account settings.
+            Google itself). If you previously used an older version of Kith that created a visible{' '}
+            <code>Kith Journal/</code> folder, Kith no longer holds permission to read or remove
+            visible Drive folders—you can import its <code>journal.json</code> via{' '}
+            <strong>Import JSON backup</strong> on a new browser or delete that old folder manually
+            in Google Drive once synced. You can disconnect Google Drive—and optionally erase local
+            browser data—at any time from the header menu, or revoke access in your Google Account
+            settings.
           </p>
           <p>
             <Link href="/" className="btn btn-secondary">

@@ -6,11 +6,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AvatarCorruptedError,
   openAvatarEnvelope,
   openJournalEnvelope,
   sealAvatarEnvelope,
   sealJournalEnvelope,
 } from '@/lib/drive/drive-envelope';
+import { downloadDriveAvatar } from '@/lib/drive/drive-media-api';
 import {
   JOURNAL_SCHEMA_VERSION,
   JournalCorruptedError,
@@ -72,11 +74,15 @@ describe('drive-envelope AES-256-GCM sealing', () => {
     expect(opened).toEqual(SAMPLE_SNAPSHOT);
   });
 
-  it('rejects tampered envelopes and future envelope versions while supporting legacy plaintext fallback', async () => {
+  it('rejects tampered envelopes, malformed base64url, and future versions while supporting legacy plaintext fallback', async () => {
     const sealed = await sealJournalEnvelope(SAMPLE_SNAPSHOT);
     await expect(openJournalEnvelope({ ...sealed, ct: `${sealed.ct}A` })).rejects.toThrow(
       JournalCorruptedError,
     );
+    // Regression: base64url lengths mod 4 === 1 must throw JournalCorruptedError, not DOMException
+    await expect(
+      openJournalEnvelope({ format: 'kith-envelope', v: 1, k: 'a', iv: 'abcde', ct: 'x' }),
+    ).rejects.toBeInstanceOf(JournalCorruptedError);
     await expect(openJournalEnvelope({ ...sealed, v: 99 })).rejects.toThrow(
       SchemaVersionTooNewError,
     );
@@ -85,23 +91,41 @@ describe('drive-envelope AES-256-GCM sealing', () => {
     expect(legacyOpened.friends[0].firstName).toBe('SecretFriendName');
   });
 
-  it('wraps avatar binaries in a KTH1 AES-256-GCM envelope and passes legacy raw bytes through', async () => {
-    const rawImage = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
-    const sealed = await sealAvatarEnvelope(rawImage);
+  it('wraps avatar binaries in a KTH1 AES-256-GCM envelope and detects PNG/JPEG MIME on download', async () => {
+    const rawPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const sealedPng = await sealAvatarEnvelope(rawPng);
 
-    expect(new TextDecoder().decode(sealed.subarray(0, 4))).toBe('KTH1');
-    expect(sealed.length).toBeGreaterThan(rawImage.length + 4 + 32 + 12);
+    expect(new TextDecoder().decode(sealedPng.subarray(0, 4))).toBe('KTH1');
+    expect(sealedPng.length).toBeGreaterThan(rawPng.length + 4 + 32 + 12);
 
-    const opened = await openAvatarEnvelope(sealed);
-    expect(Array.from(opened)).toEqual(Array.from(rawImage));
+    const opened = await openAvatarEnvelope(sealedPng);
+    expect(Array.from(opened)).toEqual(Array.from(rawPng));
 
-    // Tampered ciphertext fails AES-GCM authentication
-    const tampered = new Uint8Array(sealed);
+    // Tampered ciphertext throws typed AvatarCorruptedError
+    const tampered = new Uint8Array(sealedPng);
     tampered[tampered.length - 1] ^= 0xff;
-    await expect(openAvatarEnvelope(tampered)).rejects.toThrow();
+    await expect(openAvatarEnvelope(tampered)).rejects.toBeInstanceOf(AvatarCorruptedError);
 
     // Legacy raw image bytes without KTH1 magic pass through unchanged
-    const legacy = await openAvatarEnvelope(rawImage);
-    expect(Array.from(legacy)).toEqual(Array.from(rawImage));
+    const legacy = await openAvatarEnvelope(rawPng);
+    expect(Array.from(legacy)).toEqual(Array.from(rawPng));
+
+    // Downloading sealed PNG/JPEG with expectedMimeType=null preserves true MIME from magic bytes
+    const rawJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+    const sealedJpeg = await sealAvatarEnvelope(rawJpeg);
+    const pngRes = await downloadDriveAvatar('tok', 'av-png', null, async () =>
+      new Response(new Uint8Array(sealedPng), {
+        status: 200,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      }),
+    );
+    expect(pngRes?.mimeType).toBe('image/png');
+    const jpegRes = await downloadDriveAvatar('tok', 'av-jpg', null, async () =>
+      new Response(new Uint8Array(sealedJpeg), {
+        status: 200,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      }),
+    );
+    expect(jpegRes?.mimeType).toBe('image/jpeg');
   });
 });

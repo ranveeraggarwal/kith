@@ -21,6 +21,14 @@ const AVATAR_MAGIC = new Uint8Array([0x4b, 0x54, 0x48, 0x31]); // "KTH1"
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
+/** Error thrown when an encrypted Drive avatar envelope cannot be decrypted. */
+export class AvatarCorruptedError extends Error {
+  constructor(message: string = 'Could not decrypt Google Drive avatar envelope.') {
+    super(message);
+    this.name = 'AvatarCorruptedError';
+  }
+}
+
 /** JSON envelope persisted to Google Drive `appDataFolder/journal.json`. */
 export interface JournalEnvelope {
   format: 'kith-envelope';
@@ -53,12 +61,17 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 function base64UrlToBytes(encoded: string): Uint8Array {
-  if (encoded.length === 0 || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+  if (encoded.length === 0 || encoded.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
     throw new JournalCorruptedError('Invalid base64url field in Google Drive envelope.');
   }
   const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
   const padLength = (4 - (padded.length % 4)) % 4;
-  const binary = atob(`${padded}${'='.repeat(padLength)}`);
+  let binary: string;
+  try {
+    binary = atob(`${padded}${'='.repeat(padLength)}`);
+  } catch {
+    throw new JournalCorruptedError('Invalid base64url field in Google Drive envelope.');
+  }
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     out[i] = binary.charCodeAt(i);
@@ -198,15 +211,19 @@ export async function openAvatarEnvelope(bytes: Uint8Array): Promise<Uint8Array>
   const iv = bytes.subarray(ivStart, ctStart);
   const ciphertext = bytes.subarray(ctStart);
 
-  const key = await importAesKey(rawKey, 'decrypt');
-  const plaintext = await globalThis.crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: toArrayBuffer(iv),
-      additionalData: toArrayBuffer(AVATAR_AAD),
-    },
-    key,
-    toArrayBuffer(ciphertext),
-  );
-  return new Uint8Array(plaintext);
+  try {
+    const key = await importAesKey(rawKey, 'decrypt');
+    const plaintext = await globalThis.crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: toArrayBuffer(iv),
+        additionalData: toArrayBuffer(AVATAR_AAD),
+      },
+      key,
+      toArrayBuffer(ciphertext),
+    );
+    return new Uint8Array(plaintext);
+  } catch {
+    throw new AvatarCorruptedError();
+  }
 }

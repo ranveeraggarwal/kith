@@ -321,4 +321,100 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     expect(patchCount).toBe(1);
     expect(revDownloadCount).toBe(0);
   });
+
+  it('never permanently deletes a duplicate journal.json that failed to read or merge', async () => {
+    const db = new LocalJournalDb('test-preserve-unmerged-dup');
+    const deletedIds: string[] = [];
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return new Response(
+          JSON.stringify({
+            files: [
+              { id: 'journal-main', createdTime: '2026-11-01T00:00:00Z' },
+              { id: 'journal-dup-unreadable', createdTime: '2026-11-02T00:00:00Z' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/files/journal-dup-unreadable?fields=')) {
+        return new Response(JSON.stringify({ id: 'journal-dup-unreadable', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/journal-dup-unreadable?alt=media')) {
+        return new Response('{corrupted json', { status: 200 });
+      }
+      if (url.includes('/files/journal-main?fields=')) {
+        return new Response(JSON.stringify({ id: 'journal-main', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/journal-main?alt=media')) {
+        return new Response(JSON.stringify({ schemaVersion: 1, friends: [], notes: [], tombstones: [] }), { status: 200 });
+      }
+      if (method === 'DELETE' && url.startsWith('https://www.googleapis.com/drive/v3/files/')) {
+        deletedIds.push(url.split('/').pop() ?? '');
+        return new Response('', { status: 204 });
+      }
+      return new Response(JSON.stringify({ id: 'journal-main', version: '2' }), { status: 200 });
+    });
+
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    expect(deletedIds).toEqual([]);
+  });
+
+  it('marks an undecryptable remote avatar as missing so subsequent syncs stop re-downloading it', async () => {
+    const db = new LocalJournalDb('test-corrupted-avatar-missing');
+    let avatarFetchCount = 0;
+    const corruptedKth1 = new Uint8Array(4 + 32 + 12 + 20);
+    corruptedKth1.set([0x4b, 0x54, 0x48, 0x31], 0); // "KTH1" magic with invalid ciphertext
+
+    const remoteSnapshot: JournalSnapshot = {
+      schemaVersion: JOURNAL_SCHEMA_VERSION,
+      friends: [
+        {
+          id: 'f-bad-avatar',
+          firstName: 'Sam',
+          lastNameOrTag: null,
+          pinnedContext: '',
+          avatarKey: 'bad.webp',
+          avatarDriveFileId: 'drive-bad-avatar',
+          avatarMimeType: 'image/webp',
+          createdAt: '2026-11-28T10:00:00.000Z',
+          updatedAt: '2026-11-28T10:00:00.000Z',
+        },
+      ],
+      notes: [],
+      tombstones: [],
+    };
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return new Response(
+          JSON.stringify({ files: [{ id: 'j-avatar', createdTime: '2026-11-01T00:00:00Z' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/files/j-avatar?fields=')) {
+        return new Response(JSON.stringify({ id: 'j-avatar', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/j-avatar?alt=media')) {
+        return new Response(JSON.stringify(remoteSnapshot), { status: 200 });
+      }
+      if (url.includes('/files/drive-bad-avatar?alt=media')) {
+        avatarFetchCount += 1;
+        return new Response(corruptedKth1, {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ id: 'j-avatar', version: '1' }), { status: 200 });
+    });
+
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    expect(avatarFetchCount).toBe(1);
+    expect((await db.getSyncMeta()).missingAvatarDriveIds).toContain('drive-bad-avatar');
+  });
 });
