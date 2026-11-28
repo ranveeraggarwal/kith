@@ -7,7 +7,7 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { pasteIntoNoteEditor, signInDemoUser } from './helpers';
+import { pasteIntoNoteEditor, seedLocalJournal } from './helpers';
 import { test } from './runtime-sentinel';
 
 async function readNewNoteDraft(page: Page, friendId: string): Promise<string | null> {
@@ -18,7 +18,7 @@ test.describe('Note draft auto-save, validation, and XSS sanitization', () => {
   test('debounces draft auto-save across direct reload, discards, and clears after save', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await page.goto('/friends/demo-friend-maya');
 
     await page.locator('#add-note-fab').click();
@@ -68,7 +68,7 @@ test.describe('Note draft auto-save, validation, and XSS sanitization', () => {
   });
 
   test('strips XSS payloads on paste and validates empty or oversized notes', async ({ page }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await page.goto('/friends/demo-friend-maya');
 
     await page.locator('#add-note-fab').click();

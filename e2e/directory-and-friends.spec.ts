@@ -10,7 +10,7 @@ import {
   assertImageDecoded,
   createSamplePngBuffer,
   getDisplayedFriendLabels,
-  signInDemoUser,
+  seedLocalJournal,
 } from './helpers';
 import { test } from './runtime-sentinel';
 
@@ -18,7 +18,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
   test('renders seeded friends with badges, note counts, and Priya disambiguation', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
 
     const directory = page.locator('ul[aria-label="Friends directory"]');
     await expect(directory.locator('li')).toHaveCount(4);
@@ -58,7 +58,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
   test('sorts by Most Recent, Longest Ago, and Most Notes and persists across reload', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
 
     await expect(page.locator('#sort-recent-button')).toHaveAttribute('aria-pressed', 'true');
     let labels = await getDisplayedFriendLabels(page);
@@ -101,7 +101,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
   test('filters instantaneously across name, tag, pinned context, note body, and empty state', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     const searchInput = page.locator('#friend-search-input');
     const directory = page.locator('ul[aria-label="Friends directory"]');
 
@@ -132,7 +132,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
   test('creates a friend with uploaded PNG avatar, edits profile, enforces limits, and deletes', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
 
     await page.locator('#add-friend-button').click();
     const dialog = page.getByRole('dialog');
@@ -175,7 +175,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
     });
     await expect(nadiaRow).toBeVisible();
     const nadiaAvatar = nadiaRow.locator('img');
-    await expect(nadiaAvatar).toHaveAttribute('src', /^data:image\//);
+    await expect(nadiaAvatar).toHaveAttribute('src', /^blob:/);
     await assertImageDecoded(nadiaAvatar);
     await nadiaRow.click();
 

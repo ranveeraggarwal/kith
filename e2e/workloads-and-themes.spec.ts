@@ -14,8 +14,8 @@ import {
   getDisplayedFriendLabels,
   getLocalDaysAgoIso,
   readBodyThemeColors,
+  seedLocalJournal,
   setTheme,
-  signInDemoUser,
 } from './helpers';
 import { test } from './runtime-sentinel';
 
@@ -23,15 +23,10 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
   test('toggles Light/Dark themes with reload persistence and satisfies layout invariants', async ({
     page,
   }) => {
-    await page.goto('/login');
-    await assertNoHorizontalOverflow(page);
-    await assertTouchTargets(page, ['#login-email-input', '#login-submit-button']);
-
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await assertNoHorizontalOverflow(page);
     await assertTouchTargets(page, [
       '#theme-toggle-button',
-      '#sign-out-button',
       '#add-friend-button',
       '#friend-search-input',
       '#sort-recent-button',
@@ -81,7 +76,7 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
   test('updates search snippets, note counts, and sort ordering after live note mutations', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
 
     await page.goto('/friends/demo-friend-priya-work');
     await expect(page.getByText('No meetups yet')).toBeVisible();
@@ -138,7 +133,7 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
     test(`runs full Tier 4 personal catch-up journal workflow in ${theme} theme`, async ({
       page,
     }) => {
-      await signInDemoUser(page, `tier4-${theme}@example.com`);
+      await seedLocalJournal(page);
       await setTheme(page, theme);
       await assertNoHorizontalOverflow(page);
 

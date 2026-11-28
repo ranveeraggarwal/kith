@@ -1,6 +1,6 @@
 /**
  * @fileoverview Shared opaque-box Playwright interaction helpers for Kith E2E
- * tests (simulated login, theme switching, valid PNG upload buffers, local
+ * tests (IndexedDB seeding, theme switching, valid PNG upload buffers, local
  * date math, responsive/touch assertions, image decode checks, and paste).
  */
 
@@ -8,6 +8,8 @@ import { deflateSync } from 'node:zlib';
 
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+
+import { buildSeedJournalPayload } from './seed-data';
 
 /** Clipboard payload passed into TipTap paste tests. */
 export interface PastePayload {
@@ -44,32 +46,69 @@ function buildPngChunk(type: string, data: Buffer): Buffer {
 }
 
 /**
- * Signs in via Kith's Local Preview Mode simulated Magic Link flow.
- *
- * @param page Active Playwright page.
- * @param email Email address to enter on `/login`.
- * @param expectedUrl Pattern the post-login URL must match.
+ * Seeds Kith's local IndexedDB (`kith-local-journal-v1`) with 4 realistic
+ * friends and notes relative to today's local date, then reloads `/`.
  */
-export async function signInDemoUser(
-  page: Page,
-  email: string = 'journal@example.com',
-  expectedUrl: RegExp = /\/$/,
-): Promise<void> {
-  if (!page.url().includes('/login')) {
-    await page.goto('/login');
-  }
-  await expect(page.locator('#login-email-input')).toBeVisible();
-  await page.locator('#login-email-input').fill(email);
-  await page.locator('#login-submit-button').click();
-  await expect(page.locator('#demo-magic-link-button')).toBeVisible();
-  await page.locator('#demo-magic-link-button').click();
-  await expect(page).toHaveURL(expectedUrl);
+export async function seedLocalJournal(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: 'Friends' })).toBeVisible();
+
+  const payload = buildSeedJournalPayload({
+    today: getLocalDaysAgoIso(0),
+    yesterday: getLocalDaysAgoIso(1),
+    days5: getLocalDaysAgoIso(5),
+    days12: getLocalDaysAgoIso(12),
+    days23: getLocalDaysAgoIso(23),
+    days35: getLocalDaysAgoIso(35),
+    days60: getLocalDaysAgoIso(60),
+  });
+
+  await page.evaluate(async (seed) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = window.indexedDB.open('kith-local-journal-v1', 1);
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        for (const [name, keyPath] of [
+          ['friends', 'id'],
+          ['notes', 'id'],
+          ['tombstones', 'compoundKey'],
+          ['avatars', 'key'],
+          ['meta', 'key'],
+        ] as const) {
+          if (!idb.objectStoreNames.contains(name)) {
+            idb.createObjectStore(name, { keyPath });
+          }
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['friends', 'notes', 'tombstones'], 'readwrite');
+      tx.objectStore('friends').clear();
+      tx.objectStore('notes').clear();
+      tx.objectStore('tombstones').clear();
+      for (const friend of seed.friends) {
+        tx.objectStore('friends').put(friend);
+      }
+      for (const note of seed.notes) {
+        tx.objectStore('notes').put(note);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, payload);
+
+  await page.reload();
+  await expect(page.locator('ul[aria-label="Friends directory"] > li')).toHaveCount(4);
 }
 
 /**
  * Switches the UI to the desired theme via `#theme-toggle-button`.
  *
- * @param page Authenticated Playwright page displaying the header.
+ * @param page Active Playwright page displaying the header.
  * @param targetTheme Target theme (`'light'` or `'dark'`).
  */
 export async function setTheme(

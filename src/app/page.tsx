@@ -1,15 +1,15 @@
 /**
- * @fileoverview Authenticated Home Screen displaying Kith's friend directory
- * with client-side E2EE vault gating, instant search, persisted sort
- * preferences, and friend creation modal.
+ * @fileoverview Local-first Home Screen displaying Kith's friend directory
+ * with instant search, persisted sort preferences, friend creation modal,
+ * and automatic refresh when Google Drive sync pulls remote updates.
  */
 
 'use client';
 
 import { Plus } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { AppHeader } from '@/components/app-header';
 import { DirectoryStateCard } from '@/components/directory-state-card';
@@ -20,14 +20,13 @@ import {
 } from '@/components/directory-toolbar';
 import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
-import { useVaultGate } from '@/components/vault/use-vault-gate';
-import { VaultSecurityModal } from '@/components/vault/vault-security-modal';
-import { VaultSetupScreen } from '@/components/vault/vault-setup-screen';
-import { VaultUnlockScreen } from '@/components/vault/vault-unlock-screen';
-import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
+import {
+  getDriveSyncManager,
+  getLocalJournalRepository,
+  getRepository,
+} from '@/lib/data/get-repository';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
-import { buildLoginPathWithNext } from '@/lib/supabase/redirect';
-import type { Friend, Note, SessionUser, SortMode, UpsertFriendInput } from '@/lib/types';
+import type { Friend, Note, SortMode, UpsertFriendInput } from '@/lib/types';
 
 import styles from './home.module.css';
 
@@ -38,70 +37,88 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
-/** Renders Kith's authenticated Home Screen friend directory. */
-export default function HomePage(): ReactElement {
-  const router = useRouter();
-  const repo = getRepository();
+function describeDriveCallbackError(code: string): string {
+  if (code === 'cancelled') {
+    return 'Google Drive connection was cancelled. Your journal stays saved locally.';
+  }
+  if (code === 'not_configured') {
+    return 'Google Drive sync is not configured on this deployment. Your journal stays saved locally.';
+  }
+  if (code === 'scope_missing') {
+    return 'Google Drive file permission was not checked. Please reconnect and check the Kith Journal Drive permission box.';
+  }
+  if (code === 'missing_refresh_token') {
+    return 'Google did not return an offline refresh token. Remove Kith from Google Account permissions and reconnect.';
+  }
+  if (code === 'invalid_state') {
+    return 'The Google Sign-In session expired before completing. Please try connecting again.';
+  }
+  return 'Could not connect Google Drive. Please try again.';
+}
 
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [sessionError, setSessionError] = useState<string | null>(null);
+function DriveCallbackBanner(): ReactElement | null {
+  const searchParams = useSearchParams();
+  const driveErrorParam = searchParams.get('drive_error');
+  const driveStatusParam = searchParams.get('drive');
+  // Latch the initial error in state so Next.js 16's patched history.replaceState does not clear it.
+  const [latchedError] = useState<string | null>(() => driveErrorParam);
+  const [dismissed, setDismissed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (driveErrorParam === null && driveStatusParam === null) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    params.delete('drive_error');
+    params.delete('drive');
+    const nextSearch = params.toString();
+    const nextUrl =
+      nextSearch.length > 0 ? `${window.location.pathname}?${nextSearch}` : window.location.pathname;
+    window.history.replaceState({}, '', nextUrl);
+  }, [driveErrorParam, driveStatusParam]);
+
+  if (latchedError === null || dismissed) {
+    return null;
+  }
+  return (
+    <div className={styles.errorBanner} role="alert">
+      <span>{describeDriveCallbackError(latchedError)}</span>
+      <button type="button" className="btn btn-ghost" onClick={() => setDismissed(true)}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+/** Renders Kith's local-first Home Screen friend directory. */
+export default function HomePage(): ReactElement {
+  const repo = getRepository();
+  const localRepo = getLocalJournalRepository();
+  const syncManager = getDriveSyncManager();
+
   const [friends, setFriends] = useState<Friend[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const storedSortMode = useSyncExternalStore(subscribeNoop, readStoredSortMode, getServerSortMode);
   const [selectedSortMode, setSelectedSortMode] = useState<SortMode | null>(null);
   const sortMode: SortMode = selectedSortMode ?? storedSortMode;
-  const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
-  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
-
-  const vaultGate = useVaultGate(user);
+  const mutationSeqRef = useRef<number>(0);
 
   useEffect(() => {
     let active = true;
-    async function loadSession(): Promise<void> {
-      setSessionError(null);
-      try {
-        const currentUser = await repo.getCurrentUser();
-        if (!active) {
-          return;
-        }
-        if (currentUser === null) {
-          const requestedPath = `${window.location.pathname}${window.location.search}`;
-          router.replace(buildLoginPathWithNext(requestedPath, window.location.origin));
-          return;
-        }
-        setUser(currentUser);
-      } catch (error: unknown) {
-        if (active) {
-          setSessionError(getErrorMessage(error, 'Could not verify your session.'));
-        }
-      }
-    }
-    void loadSession();
-    return () => {
-      active = false;
-    };
-  }, [repo, router, loadAttempt]);
-
-  useEffect(() => {
-    if (user === null || vaultGate.gateState !== 'unlocked') {
-      return undefined;
-    }
-    let active = true;
+    const startedAtSeq = mutationSeqRef.current;
     async function loadDirectory(): Promise<void> {
-      setIsLoadingData(true);
       setLoadError(null);
       try {
         const [loadedFriends, loadedNotes] = await Promise.all([
           repo.listFriends(),
           repo.listAllNotes(),
         ]);
-        if (!active) {
+        if (!active || mutationSeqRef.current !== startedAtSeq) {
           return;
         }
         setFriends(loadedFriends);
@@ -112,7 +129,7 @@ export default function HomePage(): ReactElement {
         }
       } finally {
         if (active) {
-          setIsLoadingData(false);
+          setIsLoading(false);
         }
       }
     }
@@ -120,7 +137,13 @@ export default function HomePage(): ReactElement {
     return () => {
       active = false;
     };
-  }, [repo, user, vaultGate.gateState, loadAttempt]);
+  }, [repo, loadAttempt]);
+
+  useEffect(() => {
+    return syncManager.onRemoteDataUpdated(() => {
+      setLoadAttempt((previous) => previous + 1);
+    });
+  }, [syncManager]);
 
   const friendsWithStats = useMemo(
     () => computeFriendsWithStats(friends, notes),
@@ -133,9 +156,7 @@ export default function HomePage(): ReactElement {
   }, [friendsWithStats, notes, searchQuery, sortMode]);
 
   function handleRetryLoad(): void {
-    if (vaultGate.gateState === 'error') {
-      vaultGate.retryVaultCheck();
-    }
+    setIsLoading(true);
     setLoadAttempt((previous) => previous + 1);
   }
 
@@ -144,48 +165,21 @@ export default function HomePage(): ReactElement {
     persistSortMode(mode);
   }
 
-  async function handleSignOut(): Promise<void> {
-    setIsSigningOut(true);
-    setActionError(null);
-    try {
-      await signOutAndClearLocalData();
-      router.replace('/login');
-    } catch (error: unknown) {
-      setActionError(getErrorMessage(error, 'Could not sign out. Please retry.'));
-      setIsSigningOut(false);
-    }
-  }
-
-  async function handleLockVault(): Promise<void> {
-    setIsAddModalOpen(false);
-    setIsSecurityModalOpen(false);
-    setFriends([]);
-    setNotes([]);
-    await vaultGate.lockVault();
-  }
-
   async function handleCreateFriend(input: UpsertFriendInput): Promise<void> {
+    mutationSeqRef.current += 1;
     const createdFriend = await repo.createFriend(input);
     setFriends((previous) => [createdFriend, ...previous]);
   }
 
-  const effectiveError = sessionError ?? vaultGate.vaultError ?? loadError;
-  if (effectiveError !== null) {
+  if (loadError !== null) {
     return (
       <>
-        {user !== null ? (
-          <AppHeader user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />
-        ) : null}
+        <AppHeader />
         <main className="journal-shell">
           <section className={styles.directorySection} aria-label="Journal status">
-            {actionError !== null ? (
-              <div className={styles.errorBanner} role="alert">
-                <span>{actionError}</span>
-              </div>
-            ) : null}
             <DirectoryStateCard
               variant="error"
-              message={effectiveError}
+              message={loadError}
               onRetry={handleRetryLoad}
               isStandalone
             />
@@ -195,21 +189,16 @@ export default function HomePage(): ReactElement {
     );
   }
 
-  if (user !== null && vaultGate.gateState === 'needs-setup') {
-    return <VaultSetupScreen user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />;
-  }
-
-  if (user !== null && vaultGate.gateState === 'locked') {
-    return <VaultUnlockScreen user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />;
-  }
-
-  if (user === null || vaultGate.gateState !== 'unlocked' || isLoadingData) {
+  if (isLoading) {
     return (
-      <main className="journal-shell">
-        <div className="loading-shell" role="status" aria-live="polite">
-          Opening your journal…
-        </div>
-      </main>
+      <>
+        <AppHeader />
+        <main className="journal-shell">
+          <div className="loading-shell" role="status" aria-live="polite">
+            Opening your journal…
+          </div>
+        </main>
+      </>
     );
   }
 
@@ -220,13 +209,7 @@ export default function HomePage(): ReactElement {
 
   return (
     <>
-      <AppHeader
-        user={user}
-        onSignOut={handleSignOut}
-        isSigningOut={isSigningOut}
-        onLockVault={handleLockVault}
-        onOpenVaultSecurity={() => setIsSecurityModalOpen(true)}
-      />
+      <AppHeader />
       <main className="journal-shell">
         <section className={styles.directorySection} aria-labelledby="home-heading">
           <div className={styles.headingRow}>
@@ -252,16 +235,14 @@ export default function HomePage(): ReactElement {
           <DirectoryToolbar
             searchQuery={searchQuery}
             sortMode={sortMode}
-            isShortcutDisabled={isAddModalOpen || isSecurityModalOpen}
+            isShortcutDisabled={isAddModalOpen}
             onSearchChange={setSearchQuery}
             onSelectSort={handleSelectSort}
           />
 
-          {actionError !== null ? (
-            <div className={styles.errorBanner} role="alert">
-              <span>{actionError}</span>
-            </div>
-          ) : null}
+          <Suspense fallback={null}>
+            <DriveCallbackBanner />
+          </Suspense>
 
           {friends.length === 0 ? (
             <DirectoryStateCard variant="empty" onAddFriend={() => setIsAddModalOpen(true)} />
@@ -292,15 +273,8 @@ export default function HomePage(): ReactElement {
         onClose={() => setIsAddModalOpen(false)}
         onSubmit={handleCreateFriend}
         onUploadAvatar={(blob, mimeType) => repo.uploadAvatar(blob, mimeType)}
+        onDiscardAvatar={(url) => localRepo.discardStagedAvatarUrl(url)}
       />
-
-      {!user.isPreviewMode ? (
-        <VaultSecurityModal
-          isOpen={isSecurityModalOpen}
-          user={user}
-          onClose={() => setIsSecurityModalOpen(false)}
-        />
-      ) : null}
     </>
   );
 }

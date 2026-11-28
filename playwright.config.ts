@@ -48,7 +48,7 @@ export default defineConfig({
   ],
   webServer: {
     command: `sh -c "(test -f .next/BUILD_ID || npm run build) && exec npx next start -p ${SERVER_PORT} -H 127.0.0.1"`,
-    url: `${BASE_URL}/login`,
+    url: `${BASE_URL}/`,
     reuseExistingServer: !IS_CI,
     timeout: 120_000,
   },

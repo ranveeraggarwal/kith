@@ -1,0 +1,182 @@
+/* Styles for Kith's optional Google Drive sync button and status popover. */
+
+.wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.localBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.connectLink,
+.syncButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.connectLink:hover,
+.syncButton:hover {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.syncButtonSynced {
+  color: var(--accent-sage-ink);
+  background-color: var(--accent-sage-bg);
+  border-color: transparent;
+}
+
+.syncButtonError {
+  color: var(--danger-ink);
+  background-color: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--danger-ink) 30%, transparent);
+}
+
+.buttonLabel {
+  display: none;
+}
+
+@media (min-width: 480px) {
+  .buttonLabel {
+    display: inline;
+  }
+}
+
+.spin {
+  animation: kith-spin 900ms linear infinite;
+}
+
+@keyframes kith-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(290px, calc(100vw - 32px));
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.popoverHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.popoverTitle {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.popoverEmail {
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popoverMeta {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.popoverError {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--danger-bg);
+  color: var(--danger-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.popoverActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.popoverActionBtn {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 0.875rem;
+}
+
+.backupRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.backupBtn {
+  justify-content: center;
+  font-size: 0.78rem;
+  min-height: 40px;
+  padding: 0 8px;
+}
+
+.disconnectBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.conflictCopy {
+  margin: 10px 0 16px;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.conflictActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

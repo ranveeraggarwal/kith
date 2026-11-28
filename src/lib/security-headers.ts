@@ -3,6 +3,8 @@
  * builders shared by `next.config.ts` and `src/proxy.ts`.
  */
 
+import { GOOGLE_API_ORIGIN } from './google-auth/config';
+
 /** Single HTTP response header entry compatible with Next.js `headers()`. */
 export interface SecurityHeader {
   key: string;
@@ -12,8 +14,10 @@ export interface SecurityHeader {
 /** Input options for constructing a per-request Content-Security-Policy header. */
 export interface CspOptions {
   nonce: string;
-  supabaseOrigin?: string | null;
+  additionalConnectOrigins?: readonly string[];
   isDev: boolean;
+  /** Emits `upgrade-insecure-requests` when serving production traffic over HTTPS. */
+  upgradeInsecure?: boolean;
 }
 
 const UNSAFE_URL_CHAR_PATTERN = /[\u0000-\u0020\u007f;,]/;
@@ -29,12 +33,16 @@ export function getStaticSecurityHeaders(): SecurityHeader[] {
     { key: 'X-Frame-Options', value: 'DENY' },
     { key: 'X-Content-Type-Options', value: 'nosniff' },
     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+    { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
     {
       key: 'Permissions-Policy',
       value: 'camera=(), microphone=(), geolocation=()',
     },
   ];
 }
+
+/** Strict-Transport-Security header value emitted on HTTPS responses. */
+export const HSTS_HEADER_VALUE = 'max-age=63072000; includeSubDomains';
 
 /**
  * Generates a cryptographically random 128-bit base64 nonce suitable for CSP
@@ -52,11 +60,7 @@ export function generateCspNonce(): string {
 
 /**
  * Extracts a safe `http:` or `https:` origin from a raw URL string.
- *
- * Returns `null` for empty, malformed, non-HTTP(S), or header-unsafe strings
- * without throwing.
- *
- * @param rawUrl Candidate URL or origin string (for example `NEXT_PUBLIC_SUPABASE_URL`).
+ * Returns `null` for empty, malformed, non-HTTP(S), or header-unsafe strings.
  */
 export function parseSafeHttpOrigin(
   rawUrl: string | null | undefined,
@@ -89,16 +93,12 @@ export function parseSafeHttpOrigin(
 }
 
 /**
- * Builds a strict per-request `Content-Security-Policy` header string.
- *
- * Omits `upgrade-insecure-requests` so local `http://localhost` production
- * builds and Playwright runs continue to work without breaking subresources.
- *
- * @param options Nonce, optional Supabase origin, and development-mode flag.
+ * Builds a strict per-request `Content-Security-Policy` header string allowing
+ * direct browser connections to the Google Drive REST API (`googleapis.com`)
+ * and local `blob:` / `data:` avatar previews.
  */
 export function buildContentSecurityPolicy(options: CspOptions): string {
   const safeNonce = options.nonce.replace(NONCE_DISALLOWED_CHAR_PATTERN, '');
-  const safeOrigin = parseSafeHttpOrigin(options.supabaseOrigin);
 
   const scriptSources = ["'self'"];
   if (safeNonce.length > 0) {
@@ -108,14 +108,12 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     scriptSources.push("'unsafe-eval'");
   }
 
-  const imgSources = ["'self'", 'data:', 'blob:'];
-  if (safeOrigin !== null) {
-    imgSources.push(safeOrigin);
-  }
-
-  const connectSources = ["'self'"];
-  if (safeOrigin !== null) {
-    connectSources.push(safeOrigin);
+  const connectSources = ["'self'", GOOGLE_API_ORIGIN];
+  for (const candidate of options.additionalConnectOrigins ?? []) {
+    const safeOrigin = parseSafeHttpOrigin(candidate);
+    if (safeOrigin !== null && !connectSources.includes(safeOrigin)) {
+      connectSources.push(safeOrigin);
+    }
   }
   if (options.isDev) {
     connectSources.push('ws:', 'wss:');
@@ -125,7 +123,7 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "default-src 'self'",
     `script-src ${scriptSources.join(' ')}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src ${imgSources.join(' ')}`,
+    "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src ${connectSources.join(' ')}`,
     "object-src 'none'",
@@ -133,6 +131,10 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "form-action 'self'",
     "frame-ancestors 'none'",
   ];
+
+  if (!options.isDev && options.upgradeInsecure === true) {
+    directives.push('upgrade-insecure-requests');
+  }
 
   return directives.join('; ');
 }
