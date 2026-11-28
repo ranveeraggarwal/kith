@@ -1,0 +1,224 @@
+/* Kith — Warm Tactile Journal design tokens, reset, layout shell, and typography. */
+
+:root {
+  color-scheme: light;
+  --bg-canvas: hsl(38, 38%, 96%);        /* #FAF7F2 warm cream paper */
+  --bg-surface: hsl(40, 50%, 99%);       /* #FFFDF9 elevated note card */
+  --bg-subtle: hsl(36, 28%, 92%);        /* #F1ECE3 muted pill / hover */
+  --ink-primary: hsl(28, 14%, 11%);      /* #201C18 deep charcoal ink */
+  --ink-secondary: hsl(30, 9%, 36%);     /* #645C54 warm secondary text (WCAG AA) */
+  --ink-muted: hsl(31, 9%, 41%);         /* #72695F timestamps & placeholders (WCAG AA) */
+  --border-subtle: hsl(35, 22%, 86%);    /* #E4DDD1 hairline divider */
+  --border-strong: hsl(33, 18%, 74%);    /* #C8BEB0 active input border */
+  --accent-primary: hsl(14, 57%, 45%);   /* #B44C31 warm terracotta */
+  --accent-primary-hover: hsl(14, 60%, 38%);
+  --accent-on-primary: hsl(40, 50%, 99%);
+  --accent-sage-bg: hsl(138, 24%, 90%);  /* "Met today" / recent badge surface */
+  --accent-sage-ink: hsl(140, 30%, 26%);
+  --danger-ink: hsl(4, 62%, 44%);
+  --danger-bg: hsl(4, 56%, 94%);
+  --shadow-card: 0 1px 2px rgba(32, 28, 24, 0.04), 0 6px 20px rgba(32, 28, 24, 0.04);
+  --shadow-modal: 0 16px 48px rgba(32, 28, 24, 0.16);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 9999px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: hsl(28, 12%, 8%);         /* #171412 evening ink */
+  --bg-surface: hsl(28, 11%, 12%);       /* #221E1B elevated card */
+  --bg-subtle: hsl(28, 10%, 17%);        /* #302B27 muted pill / hover */
+  --ink-primary: hsl(36, 25%, 93%);      /* #F2EEE9 warm parchment text */
+  --ink-secondary: hsl(34, 10%, 68%);    /* #B6AEA5 secondary text (WCAG AA) */
+  --ink-muted: hsl(33, 9%, 58%);         /* #9E958A muted text & placeholders (WCAG AA) */
+  --border-subtle: hsl(28, 10%, 20%);
+  --border-strong: hsl(28, 12%, 32%);
+  --accent-primary: hsl(16, 62%, 58%);   /* #DA7656 warm ember */
+  --accent-primary-hover: hsl(16, 65%, 64%);
+  --accent-on-primary: hsl(28, 14%, 10%);
+  --accent-sage-bg: hsl(140, 20%, 18%);
+  --accent-sage-ink: hsl(138, 35%, 74%);
+  --danger-ink: hsl(4, 72%, 66%);
+  --danger-bg: hsl(4, 30%, 18%);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.24);
+  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.55);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Subtle paper grain overlay */
+.paper-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.app-root {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.journal-shell {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 16px calc(104px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  .journal-shell {
+    padding: 0 24px calc(104px + env(safe-area-inset-bottom));
+  }
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.serif-heading {
+  font-family: var(--font-serif), Georgia, 'Times New Roman', serif;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Shared elevated surface card */
+.journal-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.loading-shell {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--ink-secondary);
+}
+
+/* Rich-text note prose typography */
+.note-prose {
+  color: var(--ink-primary);
+  font-size: 0.96875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.note-prose p,
+.note-prose ul,
+.note-prose ol {
+  margin: 0 0 0.65em;
+}
+
+.note-prose p:last-child,
+.note-prose ul:last-child,
+.note-prose ol:last-child {
+  margin-bottom: 0;
+}
+
+.note-prose ul,
+.note-prose ol {
+  padding-left: 1.35em;
+}
+
+.note-prose li {
+  margin-bottom: 0.25em;
+}
+
+.note-prose li p {
+  margin: 0;
+}
+
+.note-prose strong,
+.note-prose b {
+  font-weight: 700;
+}
+
+.note-prose u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tiptap-editor .ProseMirror {
+  min-height: 150px;
+  padding: 12px 14px;
+  outline: none;
+  font-size: 0.96875rem;
+  line-height: 1.6;
+  color: var(--ink-primary);
+}
+
+.tiptap-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--ink-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

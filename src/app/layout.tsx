@@ -1,0 +1,94 @@
+/**
+ * @fileoverview Root Next.js App Router layout configuring typography, metadata,
+ * theme initialization before first paint, and paper texture backdrop.
+ */
+
+import type { Metadata, Viewport } from 'next';
+import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import type { ReactNode } from 'react';
+
+import './globals.css';
+import './primitives.css';
+
+const newsreader = Newsreader({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  style: ['normal', 'italic'],
+  variable: '--font-serif',
+  display: 'swap',
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-sans',
+  display: 'swap',
+});
+
+/** Application metadata shared across all routes. */
+export const metadata: Metadata = {
+  title: 'Kith — Personal Relationship Journal',
+  description:
+    'A warm, mobile-first personal journal to remember the details that matter with your friends.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Kith',
+  },
+};
+
+/** Responsive mobile-first viewport and theme-color configuration. */
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#FAF7F2' },
+    { media: '(prefers-color-scheme: dark)', color: '#171412' },
+  ],
+};
+
+/**
+ * Inline script executed before hydration to avoid a flash of the wrong theme.
+ */
+const THEME_INIT_SCRIPT = `
+(function () {
+  try {
+    var stored = window.localStorage.getItem('kith:theme');
+    var theme = stored === 'light' || stored === 'dark' ? stored : 'system';
+    var resolved = theme;
+    if (theme === 'system') {
+      resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-theme', resolved);
+  } catch (err) {
+    document.documentElement.setAttribute('data-theme', 'light');
+  }
+})();
+`;
+
+/** Props for the root layout wrapper. */
+export interface RootLayoutProps {
+  children: ReactNode;
+}
+
+/**
+ * Renders the root HTML shell for Kith.
+ */
+export default function RootLayout({ children }: RootLayoutProps): ReactNode {
+  return (
+    <html
+      lang="en"
+      className={`${newsreader.variable} ${plusJakartaSans.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body>
+        <div className="paper-grain" aria-hidden="true" />
+        <div className="app-root">{children}</div>
+      </body>
+    </html>
+  );
+}
