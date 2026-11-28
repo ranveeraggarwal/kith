@@ -214,11 +214,12 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values (
   'avatars',
   'avatars',
-  true,
+  false,
   2097152,
   array['image/webp', 'image/jpeg', 'image/png']
 )
 on conflict (id) do update set
+  public = excluded.public,
   file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
@@ -259,6 +260,10 @@ create policy "Users can delete avatars in their own folder"
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 ```
+
+Follow-up migrations in `supabase/migrations/` (run in order after `0001_init.sql`):
+- **`0002_private_avatars.sql`**: Ensures `storage.buckets.public = false` for the `avatars` bucket and establishes the owner-scoped `SELECT` policy (`"Users can read avatars in their own folder"`) required to mint short-lived signed URLs for friend photos.
+- **`0003_length_limits.sql`**: Adds idempotent upper-length `CHECK` constraints mirrored in `src/lib/validation.ts` (`friends.first_name <= 100`, `friends.last_name_or_tag <= 100`, `friends.pinned_context <= 5000`, `notes.content_html <= 100000`, `notes.content_text <= 100000`).
 
 ---
 
@@ -373,7 +378,11 @@ export interface MagicLinkResult {
 export interface KithRepository {
   readonly isPreviewMode: boolean;
   getCurrentUser(): Promise<SessionUser | null>;
-  requestMagicLink(email: string, redirectOrigin: string): Promise<MagicLinkResult>;
+  requestMagicLink(
+    email: string,
+    redirectOrigin: string,
+    nextPath?: string,
+  ): Promise<MagicLinkResult>;
   completePreviewSignIn(email: string): Promise<SessionUser>;
   signOut(): Promise<void>;
 
@@ -443,7 +452,7 @@ Because notes are rendered via `dangerouslySetInnerHTML`, `sanitizeNoteHtml(rawH
 ### 5.3 Avatar Image Resizing & Initials Fallback (`src/lib/avatar-image.ts`)
 
 - When a user selects an image file in `FriendFormModal`, resize it on an HTML5 `<canvas>` to fit within a `256 × 256` square (center-cropped square) encoded as `image/webp` (or `image/jpeg` fallback) at `0.85` quality.
-- In Supabase mode, upload the `Blob` to `avatars/${userId}/${crypto.randomUUID()}.webp` and return `getPublicUrl(...)`.
+- In Supabase mode, upload the `Blob` to the private `avatars` bucket at `${userId}/${crypto.randomUUID()}.webp`, store the canonical `${userId}/${filename}` object path in `friends.avatar_url` (normalizing signed or legacy public URLs back to canonical paths on write), and resolve displayable short-lived signed URLs in batches via `createSignedUrls(...)` on read (`src/lib/data/avatar-storage.ts`).
 - In Local Preview Mode, convert the small resized canvas (`~10–20 KB`) to a `data:image/webp;base64,...` Data URL so avatars work seamlessly offline.
 - When `avatarUrl` is `null`, `FriendAvatar` computes deterministic warm background/foreground pairs by hashing `friend.id` into a curated 6-swatch palette (Terracotta, Sage, Ochre, Slate, Plum, Siena).
 
@@ -550,7 +559,7 @@ flowchart LR
   - `src/app/globals.css`, `src/app/layout.tsx`, `src/app/manifest.ts`, `src/app/icon.svg`
 - **Dependencies to install**:
   - Runtime: `next`, `react`, `react-dom`, `@supabase/supabase-js`, `@supabase/ssr`, `@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-underline`, `@tiptap/extension-placeholder`, `lucide-react`
-  - Dev: `typescript`, `@types/node`, `@types/react`, `@types/react-dom`, `vitest`, `eslint`, `eslint-config-next`
+  - Dev: `typescript`, `@types/node`, `@types/react`, `@types/react-dom`, `vitest`, `@playwright/test`, `eslint`, `eslint-config-next`
 - **Acceptance gate**: `npx tsc --noEmit && npm run build` passes cleanly.
 
 ### Phase 2: Pure Domain Logic & Unit Tests *(Parallel with Phase 3)*
@@ -573,7 +582,7 @@ flowchart LR
   - `src/lib/supabase/config.ts` (`isSupabaseConfigured()`)
   - `src/lib/supabase/client.ts`
   - `src/lib/supabase/server.ts`
-  - `src/middleware.ts`
+  - `src/proxy.ts`
   - `src/app/auth/callback/route.ts`
   - `src/lib/data/supabase-repo.ts`
   - `src/lib/data/demo-repo.ts`

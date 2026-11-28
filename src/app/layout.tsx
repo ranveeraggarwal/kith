@@ -5,6 +5,7 @@
 
 import type { Metadata, Viewport } from 'next';
 import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
 import './globals.css';
@@ -73,9 +74,14 @@ export interface RootLayoutProps {
 }
 
 /**
- * Renders the root HTML shell for Kith.
+ * Renders the root HTML shell for Kith with the per-request CSP nonce attached
+ * to the inline theme-initialization script.
  */
-export default function RootLayout({ children }: RootLayoutProps): ReactNode {
+export default async function RootLayout({
+  children,
+}: RootLayoutProps): Promise<ReactNode> {
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+
   return (
     <html
       lang="en"
@@ -83,7 +89,10 @@ export default function RootLayout({ children }: RootLayoutProps): ReactNode {
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
+        />
       </head>
       <body>
         <div className="paper-grain" aria-hidden="true" />

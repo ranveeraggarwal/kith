@@ -7,9 +7,31 @@ const ASCII_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 const ENCODED_CONTROL_PATTERN = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
 const ENCODED_BACKSLASH_PATTERN = /%5c/i;
 
+function matchesAuthRoute(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return (
+    lower === '/login' ||
+    lower.startsWith('/login/') ||
+    lower === '/auth/callback' ||
+    lower.startsWith('/auth/callback/')
+  );
+}
+
+function isSelfReferentialAuthPath(pathname: string): boolean {
+  if (matchesAuthRoute(pathname)) {
+    return true;
+  }
+  try {
+    return matchesAuthRoute(decodeURIComponent(pathname));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validates that a post-login redirect candidate resolves strictly to the same
- * origin as `origin`, returning a canonical relative path or `'/'` on rejection.
+ * origin as `origin` and does not loop back to an auth route, returning a
+ * canonical relative path or `'/'` on rejection.
  *
  * @param candidate Raw `next` query parameter value.
  * @param origin Canonical request origin (for example `https://kith.app`).
@@ -40,7 +62,11 @@ export function resolveSafeNextPath(
       return '/';
     }
     const resolved = new URL(candidate, baseUrl);
-    if (resolved.origin !== baseUrl.origin || resolved.pathname.startsWith('//')) {
+    if (
+      resolved.origin !== baseUrl.origin ||
+      resolved.pathname.startsWith('//') ||
+      isSelfReferentialAuthPath(resolved.pathname)
+    ) {
       return '/';
     }
     return `${resolved.pathname}${resolved.search}${resolved.hash}`;
@@ -48,3 +74,43 @@ export function resolveSafeNextPath(
     return '/';
   }
 }
+
+/**
+ * Builds a `/login` redirect path that preserves a sanitized non-root `next`
+ * destination.
+ *
+ * @param requestedPath Candidate relative path and query string to return to.
+ * @param origin Canonical request origin used for validation.
+ */
+export function buildLoginPathWithNext(
+  requestedPath: string | null,
+  origin: string,
+): string {
+  const safeNext = resolveSafeNextPath(requestedPath, origin);
+  if (safeNext === '/') {
+    return '/login';
+  }
+  return `/login?next=${encodeURIComponent(safeNext)}`;
+}
+
+/**
+ * Removes only the `error` query parameter from a URL while preserving `next`
+ * and any other query parameters or hash fragments.
+ *
+ * Returns `null` when the URL has no `error` parameter or cannot be parsed.
+ *
+ * @param href Full browser URL string (for example `window.location.href`).
+ */
+export function stripAuthErrorParam(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (!url.searchParams.has('error')) {
+      return null;
+    }
+    url.searchParams.delete('error');
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+

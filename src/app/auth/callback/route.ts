@@ -6,10 +6,20 @@
 import { NextResponse } from 'next/server';
 
 import { isSupabaseConfigured } from '@/lib/supabase/config';
-import { resolveSafeNextPath } from '@/lib/supabase/redirect';
+import {
+  buildLoginPathWithNext,
+  resolveSafeNextPath,
+} from '@/lib/supabase/redirect';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
-const CALLBACK_FAILED_PATH = '/login?error=auth_callback_failed';
+function buildCallbackErrorUrl(origin: string, safeNextPath: string): URL {
+  const errorUrl = new URL('/login', origin);
+  errorUrl.searchParams.set('error', 'auth_callback_failed');
+  if (safeNextPath !== '/') {
+    errorUrl.searchParams.set('next', safeNextPath);
+  }
+  return errorUrl;
+}
 
 /**
  * Exchanges the Supabase Magic Link `code` query parameter for a cookie
@@ -19,29 +29,33 @@ const CALLBACK_FAILED_PATH = '/login?error=auth_callback_failed';
  */
 export async function GET(request: Request): Promise<NextResponse> {
   const requestUrl = new URL(request.url);
+  const rawNext = requestUrl.searchParams.get('next');
+  const safeNextPath = resolveSafeNextPath(rawNext, requestUrl.origin);
 
   if (!isSupabaseConfigured()) {
-    return NextResponse.redirect(new URL('/login', requestUrl.origin));
+    const loginPath = buildLoginPathWithNext(rawNext, requestUrl.origin);
+    return NextResponse.redirect(new URL(loginPath, requestUrl.origin));
   }
 
   const code = requestUrl.searchParams.get('code');
-  const safeNextPath = resolveSafeNextPath(
-    requestUrl.searchParams.get('next'),
-    requestUrl.origin,
-  );
-
   if (code === null || code.trim().length === 0) {
-    return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
+    return NextResponse.redirect(
+      buildCallbackErrorUrl(requestUrl.origin, safeNextPath),
+    );
   }
 
   try {
     const supabase = await createSupabaseServerClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (error !== null) {
-      return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
+      return NextResponse.redirect(
+        buildCallbackErrorUrl(requestUrl.origin, safeNextPath),
+      );
     }
   } catch {
-    return NextResponse.redirect(new URL(CALLBACK_FAILED_PATH, requestUrl.origin));
+    return NextResponse.redirect(
+      buildCallbackErrorUrl(requestUrl.origin, safeNextPath),
+    );
   }
 
   return NextResponse.redirect(new URL(safeNextPath, requestUrl.origin));

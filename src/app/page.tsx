@@ -21,6 +21,7 @@ import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
 import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
+import { buildLoginPathWithNext } from '@/lib/supabase/redirect';
 import type { Friend, Note, SessionUser, SortMode, UpsertFriendInput } from '@/lib/types';
 
 import styles from './home.module.css';
@@ -29,10 +30,7 @@ const subscribeNoop = (): (() => void) => () => {};
 const getServerSortMode = (): SortMode => 'recent';
 
 function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return fallback;
+  return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
 /** Renders Kith's authenticated Home Screen friend directory. */
@@ -66,7 +64,8 @@ export default function HomePage(): ReactElement {
           return;
         }
         if (currentUser === null) {
-          router.replace('/login');
+          const requestedPath = `${window.location.pathname}${window.location.search}`;
+          router.replace(buildLoginPathWithNext(requestedPath, window.location.origin));
           return;
         }
         setUser(currentUser);
