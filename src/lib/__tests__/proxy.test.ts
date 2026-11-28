@@ -46,5 +46,6 @@ describe('src/proxy.ts', () => {
     expect(config.matcher).toHaveLength(1);
     expect(config.matcher[0]).toContain('_next/static');
     expect(config.matcher[0]).toContain('apple-icon\\.png');
+    expect(config.matcher[0]).toContain('icons/');
   });
 });

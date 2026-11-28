@@ -17,6 +17,15 @@ const nextConfig: NextConfig = {
         source: '/(.*)',
         headers: getStaticSecurityHeaders(),
       },
+      {
+        source: '/manifest.webmanifest',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-cache',
+          },
+        ],
+      },
     ];
   },
 };
