@@ -3,9 +3,16 @@
  * path, and Postgres row-mapping helpers for Kith data repositories.
  */
 
+import { normalizeAvatarPathForStorage } from '@/lib/data/avatar-storage';
 import { isValidIsoDate } from '@/lib/dates';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Friend, Note, UpsertFriendInput, UpsertNoteInput } from '@/lib/types';
+import {
+  assertValidNoteLengths,
+  validateFirstName,
+  validateLastNameOrTag,
+  validatePinnedContext,
+} from '@/lib/validation';
 
 /** Maximum uploaded avatar blob size matching the Supabase bucket limit (2 MB). */
 export const MAX_AVATAR_UPLOAD_BYTES = 2 * 1024 * 1024;
@@ -13,9 +20,6 @@ export const MAX_AVATAR_UPLOAD_BYTES = 2 * 1024 * 1024;
 const MAX_EMAIL_LENGTH = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 const ALLOWED_AVATAR_MIMES: ReadonlySet<string> = new Set(['image/webp', 'image/jpeg', 'image/png']);
-const AVATAR_PUBLIC_PREFIX = '/storage/v1/object/public/avatars/';
-const AVATAR_FILENAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
 /** Minimal error shape returned by Supabase query builders. */
 export interface RepoErrorLike {
@@ -171,68 +175,65 @@ export function extensionFromAvatarMimeType(mimeType: string): string {
   return 'webp';
 }
 
-/** Extracts a caller-scoped Storage path (`{userId}/{file}`) from a Supabase avatar URL. */
+/** Extracts a caller-scoped Storage path (`{userId}/{file}`) from a Supabase avatar value. */
 export function extractAvatarStoragePath(
-  avatarUrl: string | null | undefined, userId: string, expectedOrigin?: string,
+  avatarUrl: string | null | undefined,
+  userId: string,
+  expectedOrigin?: string,
 ): string | null {
-  if (typeof avatarUrl !== 'string' || avatarUrl.length === 0 || userId.length === 0) {
+  return normalizeAvatarPathForStorage(avatarUrl, userId, expectedOrigin);
+}
+
+/** Sanitizes note HTML, extracts plain text, and enforces non-empty and length bounds. */
+export function prepareSanitizedNoteContent(rawHtml: string): { contentHtml: string; contentText: string } {
+  const contentHtml = sanitizeNoteHtml(rawHtml);
+  const contentText = htmlToPlainText(contentHtml);
+  assertNonEmptyNoteContent(contentText);
+  assertValidNoteLengths(contentHtml, contentText);
+  return { contentHtml, contentText };
+}
+
+/** Validates and normalizes an incoming avatar URL/path for Postgres persistence. */
+export function resolveNormalizedAvatarInput(
+  avatarUrl: string | null | undefined,
+  userId: string,
+  expectedOrigin?: string,
+): string | null {
+  if (avatarUrl === null || avatarUrl === undefined || avatarUrl.trim().length === 0) {
     return null;
   }
-  try {
-    const parsed = new URL(avatarUrl);
-    const validScheme = parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    const validOrigin = expectedOrigin === undefined || parsed.origin === expectedOrigin;
-    if (!validScheme || !validOrigin || !parsed.pathname.startsWith(AVATAR_PUBLIC_PREFIX)) {
-      return null;
-    }
-    const decoded = decodeURIComponent(parsed.pathname.slice(AVATAR_PUBLIC_PREFIX.length));
-    const segments = decoded.split('/');
-    if (
-      segments.length !== 2 || decoded.includes('%') || decoded.includes('\\') ||
-      decoded.includes('..') || CONTROL_CHAR_PATTERN.test(decoded)
-    ) {
-      return null;
-    }
-    const [folder, fileName] = segments;
-    if (folder !== userId || fileName === '.' || fileName === '..' || !AVATAR_FILENAME_PATTERN.test(fileName)) {
-      return null;
-    }
-    return `${folder}/${fileName}`;
-  } catch {
-    return null;
+  const normalized = normalizeAvatarPathForStorage(avatarUrl, userId, expectedOrigin);
+  if (normalized === null) {
+    throw new Error('Invalid avatar URL.');
   }
+  return normalized;
 }
 
 /** Builds a validated snake_case Postgres update patch for `public.friends`. */
-export function buildSupabaseFriendPatch(input: Partial<UpsertFriendInput>): Record<string, string | null> {
+export function buildSupabaseFriendPatch(
+  input: Partial<UpsertFriendInput>,
+): Record<string, string | null> {
   const patch: Record<string, string | null> = {};
   if (input.firstName !== undefined) {
-    const trimmed = input.firstName.trim();
-    if (trimmed.length === 0) {
-      throw new Error('First name is required.');
-    }
-    patch.first_name = trimmed;
+    patch.first_name = validateFirstName(input.firstName);
   }
   if (input.lastNameOrTag !== undefined) {
-    patch.last_name_or_tag = normalizeTag(input.lastNameOrTag);
-  }
-  if (input.avatarUrl !== undefined) {
-    patch.avatar_url = input.avatarUrl;
+    patch.last_name_or_tag = validateLastNameOrTag(input.lastNameOrTag);
   }
   if (input.pinnedContext !== undefined) {
-    patch.pinned_context = input.pinnedContext;
+    patch.pinned_context = validatePinnedContext(input.pinnedContext);
   }
   return patch;
 }
 
 /** Builds a validated, sanitized snake_case Postgres update patch for `public.notes`. */
-export function buildSupabaseNotePatch(input: Partial<Omit<UpsertNoteInput, 'friendId'>>): Record<string, string | boolean> {
+export function buildSupabaseNotePatch(
+  input: Partial<Omit<UpsertNoteInput, 'friendId'>>,
+): Record<string, string | boolean> {
   const patch: Record<string, string | boolean> = {};
   if (input.contentHtml !== undefined) {
-    const sanitizedHtml = sanitizeNoteHtml(input.contentHtml);
-    const contentText = htmlToPlainText(sanitizedHtml);
-    assertNonEmptyNoteContent(contentText);
-    patch.content_html = sanitizedHtml;
+    const { contentHtml, contentText } = prepareSanitizedNoteContent(input.contentHtml);
+    patch.content_html = contentHtml;
     patch.content_text = contentText;
   }
   if (input.noteDate !== undefined) {

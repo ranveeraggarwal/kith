@@ -12,10 +12,11 @@ import { useRef, useState } from 'react';
 
 import { RichTextEditor } from '@/components/rich-text-editor';
 import { isValidIsoDate } from '@/lib/dates';
-import { isEmptyNoteHtml, sanitizeNoteHtml } from '@/lib/sanitize';
+import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Note } from '@/lib/types';
 import { useModalDialog } from '@/lib/use-modal-dialog';
 import { useNoteDraft } from '@/lib/use-note-draft';
+import { assertValidNoteLengths } from '@/lib/validation';
 
 import styles from './note-editor-modal.module.css';
 
@@ -69,7 +70,9 @@ function NoteEditorForm(
       return;
     }
     const latest = draft.getLatestFields();
-    if (isEmptyNoteHtml(latest.contentHtml)) {
+    const sanitizedHtml = sanitizeNoteHtml(latest.contentHtml);
+    const plainText = htmlToPlainText(sanitizedHtml);
+    if (plainText.length === 0) {
       setErrorMessage('Write a note before saving.');
       return;
     }
@@ -77,21 +80,21 @@ function NoteEditorForm(
       setErrorMessage('Please choose a valid date.');
       return;
     }
+    try {
+      assertValidNoteLengths(sanitizedHtml, plainText);
+    } catch (error: unknown) {
+      setErrorMessage(error instanceof Error ? error.message : 'Note is too long to save.');
+      return;
+    }
     isSubmittingRef.current = true;
     setErrorMessage(null);
     setIsSaving(true);
     try {
-      await onSubmit({
-        contentHtml: sanitizeNoteHtml(latest.contentHtml),
-        noteDate: latest.noteDate,
-        isMeetup: latest.isMeetup,
-      });
+      await onSubmit({ contentHtml: sanitizedHtml, noteDate: latest.noteDate, isMeetup: latest.isMeetup });
       draft.markSavedAndClear();
       onClose();
     } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Failed to save note. Please try again.',
-      );
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to save note. Please try again.');
     } finally {
       isSubmittingRef.current = false;
       setIsSaving(false);
@@ -212,9 +215,7 @@ function NoteEditorForm(
           </span>
 
           {errorMessage !== null ? (
-            <p className="field-error" role="alert">
-              {errorMessage}
-            </p>
+            <p className="field-error" role="alert">{errorMessage}</p>
           ) : null}
 
           <div className={styles.footerActions}>

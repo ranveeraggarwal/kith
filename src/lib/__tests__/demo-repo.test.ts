@@ -12,6 +12,12 @@ import { SupabaseRepository } from '@/lib/data/supabase-repo';
 import { getTodayLocalIso } from '@/lib/dates';
 import { loadNoteDraft, saveNoteDraft } from '@/lib/drafts';
 import { computeFriendStats } from '@/lib/friends-logic';
+import {
+  MAX_FRIEND_NAME_LENGTH,
+  MAX_FRIEND_TAG_LENGTH,
+  MAX_NOTE_HTML_LENGTH,
+  MAX_PINNED_CONTEXT_LENGTH,
+} from '@/lib/validation';
 
 function createInvalidUuidClientStub(): Record<string, unknown> {
   const queryResult = Promise.resolve({
@@ -100,6 +106,13 @@ describe('DemoRepository seed data and auth flow', () => {
 
     const link = await repo.requestMagicLink('Friend@Example.com', 'http://localhost:3000');
     expect(link).toEqual({ isPreviewMode: true, email: 'friend@example.com' });
+
+    const deepLink = await repo.requestMagicLink(
+      'Friend@Example.com',
+      'http://localhost:3000',
+      '/friends/demo-friend-maya',
+    );
+    expect(deepLink).toEqual({ isPreviewMode: true, email: 'friend@example.com' });
 
     const user = await repo.completePreviewSignIn(link.email);
     expect(user.isPreviewMode).toBe(true);
@@ -240,6 +253,71 @@ describe('DemoRepository friend & note CRUD and resilience', () => {
       writable: true,
     });
     expect(await repo.listFriends()).toHaveLength(4);
+  });
+
+  it('enforces field length limits on create and update without mutating storage on failure', async () => {
+    const repo = new DemoRepository();
+    const maxName = 'a'.repeat(MAX_FRIEND_NAME_LENGTH);
+    const maxTag = 'b'.repeat(MAX_FRIEND_TAG_LENGTH);
+    const maxPinned = 'c'.repeat(MAX_PINNED_CONTEXT_LENGTH);
+
+    const created = await repo.createFriend({
+      firstName: `  ${maxName}  `,
+      lastNameOrTag: ` ${maxTag} `,
+      pinnedContext: ` ${maxPinned} `,
+    });
+    expect(created.firstName).toBe(maxName);
+    expect(created.lastNameOrTag).toBe(maxTag);
+    expect(created.pinnedContext).toBe(maxPinned);
+
+    await expect(repo.createFriend({ firstName: 'a'.repeat(MAX_FRIEND_NAME_LENGTH + 1) })).rejects.toThrow(
+      '100 characters',
+    );
+    await expect(
+      repo.createFriend({ firstName: 'Ok', lastNameOrTag: 'b'.repeat(MAX_FRIEND_TAG_LENGTH + 1) }),
+    ).rejects.toThrow('100 characters');
+    await expect(
+      repo.createFriend({ firstName: 'Ok', pinnedContext: 'c'.repeat(MAX_PINNED_CONTEXT_LENGTH + 1) }),
+    ).rejects.toThrow('5,000 characters');
+    await expect(
+      repo.updateFriend(created.id, { firstName: 'a'.repeat(MAX_FRIEND_NAME_LENGTH + 1) }),
+    ).rejects.toThrow('100 characters');
+    await expect(
+      repo.updateFriend(created.id, { pinnedContext: 'c'.repeat(MAX_PINNED_CONTEXT_LENGTH + 1) }),
+    ).rejects.toThrow('5,000 characters');
+    expect((await repo.getFriendById(created.id))?.firstName).toBe(maxName);
+
+    const maxBody = 'n'.repeat(MAX_NOTE_HTML_LENGTH - 7);
+    const exactNote = await repo.createNote({
+      friendId: created.id,
+      contentHtml: `<p>${maxBody}</p>`,
+      noteDate: '2026-11-27',
+      isMeetup: true,
+    });
+    expect(exactNote.contentHtml.length).toBe(MAX_NOTE_HTML_LENGTH);
+
+    const sanitizedUnder = await repo.createNote({
+      friendId: created.id,
+      contentHtml: `<p>Trimmed script</p><script>${'x'.repeat(120_000)}</script>`,
+      noteDate: '2026-11-27',
+      isMeetup: true,
+    });
+    expect(sanitizedUnder.contentHtml).toBe('<p>Trimmed script</p>');
+
+    const oversizedNote = `<p>${'n'.repeat(MAX_NOTE_HTML_LENGTH)}</p>`;
+    await expect(
+      repo.createNote({
+        friendId: created.id,
+        contentHtml: oversizedNote,
+        noteDate: '2026-11-27',
+        isMeetup: true,
+      }),
+    ).rejects.toThrow('100,000 characters');
+    await expect(repo.updateNote(exactNote.id, { contentHtml: oversizedNote })).rejects.toThrow(
+      '100,000 characters',
+    );
+    const storedNotes = await repo.listNotesForFriend(created.id);
+    expect(storedNotes).toHaveLength(2);
   });
 });
 

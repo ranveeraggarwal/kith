@@ -11,15 +11,16 @@ import { useRef, useState } from 'react';
 
 import type { FriendFormDraftState } from '@/components/discard-changes-bar';
 import {
-  buildUpsertFriendInput,
-  createInitialFriendFormDraft,
-  DiscardChangesBar,
-  getFriendSubmitLabel,
-  isFriendFormDirty,
+  buildUpsertFriendInput, createInitialFriendFormDraft, DiscardChangesBar,
+  getFriendSubmitLabel, isFriendFormDirty,
 } from '@/components/discard-changes-bar';
 import { FriendAvatarPicker } from '@/components/friend-avatar-picker';
 import type { Friend, UpsertFriendInput } from '@/lib/types';
 import { useModalDialog } from '@/lib/use-modal-dialog';
+import {
+  MAX_FRIEND_NAME_LENGTH, MAX_FRIEND_TAG_LENGTH, MAX_PINNED_CONTEXT_LENGTH,
+  validateFirstName, validateLastNameOrTag, validatePinnedContext,
+} from '@/lib/validation';
 
 import styles from './friend-form-modal.module.css';
 
@@ -53,6 +54,9 @@ function FriendFormModalContent(
   function updateDraft(patch: Partial<FriendFormDraftState>): void {
     setDraft((prev) => ({ ...prev, ...patch }));
     setShowDiscardConfirm(false);
+    if (errorMessage !== null) {
+      setErrorMessage(null);
+    }
   }
 
   function handleDismissRequest(): void {
@@ -85,9 +89,16 @@ function FriendFormModalContent(
       return;
     }
     setShowDiscardConfirm(false);
-    if (draft.firstName.trim().length === 0) {
-      setErrorMessage('Please enter a first name.');
-      firstNameInputRef.current?.focus();
+    try {
+      validateFirstName(draft.firstName);
+      validateLastNameOrTag(draft.lastNameOrTag);
+      validatePinnedContext(draft.pinnedContext);
+    } catch (error: unknown) {
+      setErrorMessage(error instanceof Error ? error.message : 'Please check your friend details.');
+      const trimmedName = draft.firstName.trim();
+      if (trimmedName.length === 0 || trimmedName.length > MAX_FRIEND_NAME_LENGTH) {
+        firstNameInputRef.current?.focus();
+      }
       return;
     }
 
@@ -153,14 +164,10 @@ function FriendFormModalContent(
               type="text"
               className="text-input"
               placeholder="e.g., Alex"
+              maxLength={MAX_FRIEND_NAME_LENGTH}
               value={draft.firstName}
-              onChange={(event) => {
-                updateDraft({ firstName: event.target.value });
-                if (errorMessage !== null) {
-                  setErrorMessage(null);
-                }
-              }}
-              aria-invalid={errorMessage !== null && draft.firstName.trim().length === 0}
+              onChange={(event) => updateDraft({ firstName: event.target.value })}
+              aria-invalid={errorMessage !== null && (draft.firstName.trim().length === 0 || draft.firstName.trim().length > MAX_FRIEND_NAME_LENGTH)}
               aria-describedby={errorMessage !== null ? 'friend-form-error' : undefined}
               required
               disabled={isBusy}
@@ -174,6 +181,7 @@ function FriendFormModalContent(
               type="text"
               className="text-input"
               placeholder="e.g., Chen or Running club"
+              maxLength={MAX_FRIEND_TAG_LENGTH}
               value={draft.lastNameOrTag}
               onChange={(event) => updateDraft({ lastNameOrTag: event.target.value })}
               disabled={isBusy}
@@ -187,6 +195,7 @@ function FriendFormModalContent(
               id="friend-pinned-context-input"
               className="text-area"
               rows={3}
+              maxLength={MAX_PINNED_CONTEXT_LENGTH}
               placeholder="Partner, workplace, dietary notes, kids, gift ideas…"
               value={draft.pinnedContext}
               onChange={(event) => updateDraft({ pinnedContext: event.target.value })}
