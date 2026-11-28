@@ -21,8 +21,10 @@ export function AppHeader(): ReactElement {
     <header className={styles.header}>
       <div className={styles.headerInner}>
         <Link href="/" className={styles.brandLink} aria-label="Kith home">
-          <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
-          <span className={styles.brandTagline}>Relationship journal</span>
+          <span className={styles.brandLockup}>
+            <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
+            <span className={styles.brandTagline}>Relationship journal</span>
+          </span>
         </Link>
 
         <nav className={styles.actions} aria-label="Sync and display">

@@ -28,10 +28,19 @@
 
 .brandLink {
   display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+}
+
+.brandLockup {
+  display: inline-flex;
   align-items: baseline;
   gap: 8px;
-  min-height: 44px;
-  padding: 6px 4px;
+  /* Optical offset: "Kith" has no descenders while Newsreader reserves bottom em space for them. */
+  transform: translateY(3px);
 }
 
 .brandWordmark {
@@ -43,6 +52,7 @@
 .brandTagline {
   display: none;
   font-size: 0.8125rem;
+  line-height: 1;
   color: var(--ink-muted);
 }
 
