@@ -1,19 +1,22 @@
 /**
- * @fileoverview Unit tests for SupabaseRepository private avatar uploads,
- * canonical path normalization, non-destructive edits, batched signed URL
- * hydration, cleanup, and cache invalidation.
+ * @fileoverview Unit tests for SupabaseRepository encrypted private avatar
+ * uploads, blob decryption caching, forged path rejection, non-destructive
+ * profile edits, Storage cleanup, and lock/sign-out cache clearing.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  createFriendRow,
+  createEncryptedFriendRow,
   createMockSupabaseHarness,
+  createTestDek,
   SUPABASE_TEST_ORIGIN,
   SUPABASE_TEST_USER_ID,
 } from '@/lib/__tests__/supabase-repo-test-helpers';
 import type { MockSupabaseHarness } from '@/lib/__tests__/supabase-repo-test-helpers';
-import { AVATAR_SIGNED_URL_TTL_SECONDS } from '@/lib/data/avatar-storage';
+import { buildAvatarAad, encryptBinaryPayload } from '@/lib/crypto/payload-crypto';
+import { toArrayBuffer } from '@/lib/crypto/encoding';
+import { VaultSessionManager } from '@/lib/crypto/vault-session';
 import { SupabaseRepository } from '@/lib/data/supabase-repo';
 
 let activeHarness: MockSupabaseHarness;
@@ -32,22 +35,49 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('SupabaseRepository private avatar lifecycle (#6)', () => {
-  it('uploads to owner folder, returns a signed URL, caches it, and validates inputs', async () => {
-    const repo = new SupabaseRepository();
-    const blob = new Blob(['webp-bytes'], { type: 'image/webp' });
+async function createUnlockedRepo(): Promise<{
+  repo: SupabaseRepository;
+  vaultSession: VaultSessionManager;
+  dek: CryptoKey;
+}> {
+  const dek = await createTestDek();
+  const vaultSession = new VaultSessionManager();
+  vaultSession.setUnlockedForTesting(SUPABASE_TEST_USER_ID, dek);
+  return { repo: new SupabaseRepository(vaultSession), vaultSession, dek };
+}
 
-    const signedUrl = await repo.uploadAvatar(blob, 'image/webp');
-    expect(signedUrl).toMatch(
-      /^https:\/\/proj\.supabase\.co\/storage\/v1\/object\/sign\/avatars\/user-1\/.+\.webp\?token=sig$/,
-    );
+async function seedEncryptedAvatar(
+  dek: CryptoKey,
+  objectPath: string,
+  plainBytes: Uint8Array = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02]),
+): Promise<void> {
+  const encrypted = await encryptBinaryPayload(
+    dek,
+    plainBytes,
+    buildAvatarAad(SUPABASE_TEST_USER_ID, objectPath),
+  );
+  activeHarness.storageApi.storedObjects.set(
+    objectPath,
+    new Blob([toArrayBuffer(encrypted)], { type: 'application/octet-stream' }),
+  );
+}
+
+describe('SupabaseRepository encrypted private avatar lifecycle', () => {
+  it('encrypts avatar bytes as octet-stream before uploading and validates inputs', async () => {
+    const { repo } = await createUnlockedRepo();
+    const plaintextBytes = new TextEncoder().encode('fake-webp-avatar-bytes');
+    const blob = new Blob([plaintextBytes], { type: 'image/webp' });
+
+    const blobUrl = await repo.uploadAvatar(blob, 'image/webp');
+    expect(blobUrl.startsWith('blob:')).toBe(true);
     expect(activeHarness.storageApi.upload).toHaveBeenCalledTimes(1);
-    const uploadedPath = String(activeHarness.storageApi.upload.mock.calls[0][0]);
-    expect(uploadedPath.startsWith(`${SUPABASE_TEST_USER_ID}/`)).toBe(true);
-    expect(activeHarness.storageApi.createSignedUrl).toHaveBeenCalledWith(
-      uploadedPath,
-      AVATAR_SIGNED_URL_TTL_SECONDS,
-    );
+
+    const [uploadedPath, uploadedBlob, uploadOptions] = activeHarness.storageApi.upload.mock.calls[0];
+    expect(String(uploadedPath)).toMatch(/^user-1\/.+\.enc$/);
+    expect(uploadOptions).toEqual({ contentType: 'application/octet-stream', upsert: false });
+
+    const uploadedBytes = new Uint8Array(await (uploadedBlob as Blob).arrayBuffer());
+    expect(new TextDecoder().decode(uploadedBytes)).not.toContain('fake-webp-avatar-bytes');
 
     await expect(repo.uploadAvatar(blob, 'image/gif')).rejects.toThrow('WebP, JPEG, or PNG');
     const oversized = new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: 'image/webp' });
@@ -55,176 +85,121 @@ describe('SupabaseRepository private avatar lifecycle (#6)', () => {
 
     activeHarness.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: null });
     await expect(repo.uploadAvatar(blob, 'image/webp')).rejects.toThrow('must be signed in');
-
-    activeHarness.storageApi.createSignedUrl.mockResolvedValueOnce({
-      data: null,
-      error: { message: 'signing failed' },
-    });
-    await expect(repo.uploadAvatar(blob, 'image/webp')).rejects.toThrow('signing failed');
   });
 
-  it('normalizes signed URLs to canonical paths on createFriend and rejects forged URLs', async () => {
-    const repo = new SupabaseRepository();
-    const signedInput = `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/new.webp?token=tok1`;
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: 'user-1/new.webp' }), error: null });
-
-    const created = await repo.createFriend({
-      firstName: 'Maya',
-      lastNameOrTag: 'Design studio',
-      avatarUrl: signedInput,
-      pinnedContext: '  Loves matcha  ',
-    });
-
-    expect(activeHarness.calls[0].action).toBe('insert');
-    expect(activeHarness.calls[0].payload).toEqual({
-      first_name: 'Maya',
-      last_name_or_tag: 'Design studio',
-      avatar_url: 'user-1/new.webp',
-      pinned_context: 'Loves matcha',
-    });
-    expect(created.avatarUrl).toBe(
-      `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/new.webp?token=sig`,
-    );
+  it('rejects forged or foreign avatar URLs on createFriend', async () => {
+    const { repo } = await createUnlockedRepo();
 
     await expect(
-      repo.createFriend({
-        firstName: 'Bad',
-        avatarUrl: 'https://evil.com/storage/v1/object/sign/avatars/user-1/a.webp?token=x',
-      }),
+      repo.createFriend({ firstName: 'Bad', avatarUrl: 'https://evil.com/avatar.webp' }),
     ).rejects.toThrow('Invalid avatar URL');
     await expect(
-      repo.createFriend({ firstName: 'Bad', avatarUrl: 'user-2/stolen.webp' }),
+      repo.createFriend({ firstName: 'Bad', avatarUrl: 'user-2/stolen.enc' }),
     ).rejects.toThrow('Invalid avatar URL');
     await expect(
       repo.createFriend({ firstName: 'Bad', avatarUrl: 'javascript:alert(1)' }),
     ).rejects.toThrow('Invalid avatar URL');
   });
 
-  it('batch-signs avatars once in listFriends, hydrates legacy public URLs, and falls back on error', async () => {
-    const repo = new SupabaseRepository();
-    activeHarness.queueOutcome({
-      data: [
-        createFriendRow({ id: 'f1', avatar_url: 'user-1/a.webp' }),
-        createFriendRow({
-          id: 'f2',
-          avatar_url: `${SUPABASE_TEST_ORIGIN}/storage/v1/object/public/avatars/user-1/legacy.png`,
-        }),
-        createFriendRow({ id: 'f3', avatar_url: null }),
-      ],
-      error: null,
+  it('downloads and decrypts encrypted avatars in listFriends and falls back to null on Storage error', async () => {
+    const { repo, dek } = await createUnlockedRepo();
+    await seedEncryptedAvatar(dek, 'user-1/a.enc');
+
+    const row1 = await createEncryptedFriendRow(dek, {
+      id: 'f1',
+      payload: { firstName: 'Maya', avatarPath: 'user-1/a.enc', avatarMimeType: 'image/webp' },
     });
+    const row2 = await createEncryptedFriendRow(dek, {
+      id: 'f2',
+      payload: { firstName: 'Sam', avatarPath: 'user-1/missing.enc', avatarMimeType: 'image/webp' },
+    });
+    const row3 = await createEncryptedFriendRow(dek, {
+      id: 'f3',
+      payload: { firstName: 'Priya', avatarPath: null, avatarMimeType: null },
+    });
+    activeHarness.queueOutcome({ data: [row1, row2, row3], error: null });
 
     const friends = await repo.listFriends();
-    expect(activeHarness.storageApi.createSignedUrls).toHaveBeenCalledTimes(1);
-    expect(activeHarness.storageApi.createSignedUrls).toHaveBeenCalledWith(
-      ['user-1/a.webp', 'user-1/legacy.png'],
-      AVATAR_SIGNED_URL_TTL_SECONDS,
-    );
-    expect(friends[0].avatarUrl).toBe(`${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/a.webp?token=batch`);
-    expect(friends[1].avatarUrl).toBe(`${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/legacy.png?token=batch`);
+    expect(friends[0].avatarUrl).toMatch(/^blob:/);
+    expect(friends[1].avatarUrl).toBeNull();
     expect(friends[2].avatarUrl).toBeNull();
-
-    const repo2 = new SupabaseRepository();
-    activeHarness.storageApi.createSignedUrls.mockResolvedValueOnce({
-      data: null,
-      error: { message: 'storage unavailable' },
-    });
-    activeHarness.queueOutcome({ data: [createFriendRow({ id: 'f1', avatar_url: 'user-1/a.webp' })], error: null });
-    const fallbackFriends = await repo2.listFriends();
-    expect(fallbackFriends[0].avatarUrl).toBeNull();
   });
 
-  it('preserves stored avatar path and skips Storage removal when updateFriend omits avatarUrl after signing failure', async () => {
-    const repo = new SupabaseRepository();
-    activeHarness.storageApi.createSignedUrl.mockResolvedValueOnce({
-      data: null,
-      error: { message: 'transient storage 503' },
+  it('preserves encrypted avatar metadata on non-avatar updateFriend even after download failure', async () => {
+    const { repo, dek } = await createUnlockedRepo();
+    const existingRow = await createEncryptedFriendRow(dek, {
+      id: 'friend-1',
+      payload: { firstName: 'Maya', avatarPath: 'user-1/existing.enc', avatarMimeType: 'image/webp' },
     });
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: 'user-1/existing.webp' }), error: null });
 
+    // Simulate transient download failure during initial getFriendById.
+    activeHarness.queueOutcome({ data: existingRow, error: null });
     const loaded = await repo.getFriendById('friend-1');
     expect(loaded?.avatarUrl).toBeNull();
 
-    activeHarness.queueOutcome({
-      data: createFriendRow({ first_name: 'Maya Updated', avatar_url: 'user-1/existing.webp' }),
-      error: null,
+    // Now seed the avatar object and edit only firstName (avatarUrl omitted).
+    await seedEncryptedAvatar(dek, 'user-1/existing.enc');
+    activeHarness.queueOutcome({ data: existingRow, error: null });
+    const updatedRow = await createEncryptedFriendRow(dek, {
+      id: 'friend-1',
+      payload: { firstName: 'Maya Updated', avatarPath: 'user-1/existing.enc', avatarMimeType: 'image/webp' },
     });
+    activeHarness.queueOutcome({ data: updatedRow, error: null });
+
     const updated = await repo.updateFriend('friend-1', { firstName: 'Maya Updated' });
-    const updateCall = activeHarness.calls[activeHarness.calls.length - 1];
-    expect(updateCall.action).toBe('update');
-    expect(updateCall.payload).toEqual({ first_name: 'Maya Updated' });
-    expect('avatar_url' in (updateCall.payload ?? {})).toBe(false);
     expect(activeHarness.storageApi.remove).not.toHaveBeenCalled();
-    expect(updated.avatarUrl).toBe(
-      `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/existing.webp?token=sig`,
-    );
-  });
-
-  it('does NOT delete avatar on non-avatar updateFriend even when signed URL is re-submitted', async () => {
-    const repo = new SupabaseRepository();
-    const existingSigned = `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/existing.webp?token=old`;
-
-    activeHarness.queueOutcome({ data: { avatar_url: 'user-1/existing.webp', user_id: SUPABASE_TEST_USER_ID }, error: null });
-    activeHarness.queueOutcome({ data: createFriendRow({ first_name: 'Maya Lin', avatar_url: 'user-1/existing.webp' }), error: null });
-    const updated = await repo.updateFriend('friend-1', { firstName: 'Maya Lin', avatarUrl: existingSigned });
-    expect(activeHarness.calls[1].payload).toEqual({ first_name: 'Maya Lin', avatar_url: 'user-1/existing.webp' });
-    expect(activeHarness.storageApi.remove).not.toHaveBeenCalled();
-    expect(updated.avatarUrl).toContain('user-1/existing.webp');
-
-    const legacySigned = `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/legacy.png?token=leg`;
-    activeHarness.queueOutcome({
-      data: { avatar_url: `${SUPABASE_TEST_ORIGIN}/storage/v1/object/public/avatars/user-1/legacy.png`, user_id: SUPABASE_TEST_USER_ID },
-      error: null,
-    });
-    activeHarness.queueOutcome({ data: createFriendRow({ first_name: 'Maya Legacy', avatar_url: 'user-1/legacy.png' }), error: null });
-    await repo.updateFriend('friend-1', { firstName: 'Maya Legacy', avatarUrl: legacySigned });
-    expect(activeHarness.calls[3].payload).toEqual({ first_name: 'Maya Legacy', avatar_url: 'user-1/legacy.png' });
-    expect(activeHarness.storageApi.remove).not.toHaveBeenCalled();
-
-    activeHarness.queueOutcome({ data: createFriendRow({ pinned_context: 'Updated context' }), error: null });
-    await repo.updateFriend('friend-1', { pinnedContext: 'Updated context' });
-    expect(activeHarness.storageApi.remove).not.toHaveBeenCalled();
+    expect(updated.firstName).toBe('Maya Updated');
+    expect(updated.avatarUrl).toMatch(/^blob:/);
   });
 
   it('removes replaced or cleared avatars on updateFriend and cleans up on deleteFriend', async () => {
-    const repo = new SupabaseRepository();
-    const newSigned = `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/user-1/replacement.webp?token=new`;
-
-    activeHarness.queueOutcome({ data: { avatar_url: 'user-1/existing.webp', user_id: SUPABASE_TEST_USER_ID }, error: null });
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: 'user-1/replacement.webp' }), error: null });
-    await repo.updateFriend('friend-1', { avatarUrl: newSigned });
-    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith(['user-1/existing.webp']);
-
-    activeHarness.storageApi.remove.mockClear();
-    activeHarness.queueOutcome({ data: { avatar_url: 'user-1/replacement.webp', user_id: SUPABASE_TEST_USER_ID }, error: null });
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: null }), error: null });
-    const cleared = await repo.updateFriend('friend-1', { avatarUrl: null });
-    expect(cleared.avatarUrl).toBeNull();
-    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith(['user-1/replacement.webp']);
-
-    activeHarness.storageApi.remove.mockClear();
-    activeHarness.queueOutcome({ data: { avatar_url: 'user-1/canon.webp', user_id: SUPABASE_TEST_USER_ID }, error: null });
-    await repo.deleteFriend('friend-1');
-    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith(['user-1/canon.webp']);
-
-    activeHarness.storageApi.remove.mockClear();
-    activeHarness.queueOutcome({
-      data: { avatar_url: `${SUPABASE_TEST_ORIGIN}/storage/v1/object/public/avatars/user-1/old.png`, user_id: SUPABASE_TEST_USER_ID },
-      error: null,
+    const { repo, dek } = await createUnlockedRepo();
+    await seedEncryptedAvatar(dek, 'user-1/old.enc');
+    const oldRow = await createEncryptedFriendRow(dek, {
+      id: 'friend-1',
+      payload: { avatarPath: 'user-1/old.enc', avatarMimeType: 'image/webp' },
     });
-    await repo.deleteFriend('friend-2');
-    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith(['user-1/old.png']);
+
+    const newBlobUrl = await repo.uploadAvatar(new Blob(['img'], { type: 'image/png' }), 'image/png');
+    const uploadedNewPath = String(activeHarness.storageApi.upload.mock.calls[0][0]);
+    const replacedRow = await createEncryptedFriendRow(dek, {
+      id: 'friend-1',
+      payload: { avatarPath: uploadedNewPath, avatarMimeType: 'image/png' },
+    });
+
+    activeHarness.queueOutcome({ data: oldRow, error: null });
+    activeHarness.queueOutcome({ data: replacedRow, error: null });
+    await repo.updateFriend('friend-1', { avatarUrl: newBlobUrl });
+    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith(['user-1/old.enc']);
+
+    activeHarness.storageApi.remove.mockClear();
+    activeHarness.queueOutcome({ data: replacedRow, error: null });
+    await repo.deleteFriend('friend-1');
+    expect(activeHarness.storageApi.remove).toHaveBeenCalledWith([uploadedNewPath]);
   });
 
-  it('clears the signed URL cache on signOut', async () => {
-    const repo = new SupabaseRepository();
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: 'user-1/a.webp' }), error: null });
-    await repo.getFriendById('friend-1');
-    expect(activeHarness.storageApi.createSignedUrl).toHaveBeenCalledTimes(1);
+  it('clears the decrypted avatar blob cache when the vault locks', async () => {
+    const { repo, vaultSession, dek } = await createUnlockedRepo();
+    await seedEncryptedAvatar(dek, 'user-1/cached.enc');
+    const row = await createEncryptedFriendRow(dek, {
+      id: 'friend-1',
+      payload: { avatarPath: 'user-1/cached.enc', avatarMimeType: 'image/webp' },
+    });
 
-    await repo.signOut();
-    activeHarness.queueOutcome({ data: createFriendRow({ avatar_url: 'user-1/a.webp' }), error: null });
+    activeHarness.queueOutcome({ data: row, error: null });
     await repo.getFriendById('friend-1');
-    expect(activeHarness.storageApi.createSignedUrl).toHaveBeenCalledTimes(2);
+    expect(activeHarness.storageApi.download).toHaveBeenCalledTimes(1);
+
+    // Second read hits cache.
+    activeHarness.queueOutcome({ data: row, error: null });
+    await repo.getFriendById('friend-1');
+    expect(activeHarness.storageApi.download).toHaveBeenCalledTimes(1);
+
+    // Lock vault clears cache; re-unlocking forces fresh download.
+    await vaultSession.lockVault(SUPABASE_TEST_USER_ID);
+    vaultSession.setUnlockedForTesting(SUPABASE_TEST_USER_ID, dek);
+    activeHarness.queueOutcome({ data: row, error: null });
+    await repo.getFriendById('friend-1');
+    expect(activeHarness.storageApi.download).toHaveBeenCalledTimes(2);
   });
 });

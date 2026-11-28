@@ -5,6 +5,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createTestDek } from '@/lib/__tests__/supabase-repo-test-helpers';
+import { VaultSessionManager } from '@/lib/crypto/vault-session';
 import { DemoRepository } from '@/lib/data/demo-repo';
 import { extractAvatarStoragePath, isValidEmailAddress } from '@/lib/data/repo-helpers';
 import { SupabaseRepository } from '@/lib/data/supabase-repo';
@@ -174,7 +176,10 @@ describe('repo-helpers security and validation', () => {
 
 describe('SupabaseRepository invalid UUID handling', () => {
   it('resolves Promise.all([getFriendById, listNotesForFriend]) to [null, []] on Postgres 22P02', async () => {
-    const repo = new SupabaseRepository();
+    const dek = await createTestDek('user-1');
+    const vaultSession = new VaultSessionManager();
+    vaultSession.setUnlockedForTesting('user-1', dek);
+    const repo = new SupabaseRepository(vaultSession);
     const result = await Promise.all([
       repo.getFriendById('not-a-uuid'),
       repo.listNotesForFriend('not-a-uuid'),

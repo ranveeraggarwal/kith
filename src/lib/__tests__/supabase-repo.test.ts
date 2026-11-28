@@ -1,16 +1,21 @@
 /**
- * @fileoverview Unit tests for SupabaseRepository covering magic-link `next`
- * plumbing, field length limits, and Postgres 22P02 invalid UUID handling.
+ * @fileoverview Unit tests for SupabaseRepository covering E2EE ciphertext-only
+ * persistence, vault lock enforcement, magic-link `next` plumbing, field length
+ * limits, chronological note sorting, and Postgres 22P02 invalid UUID handling.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createEncryptedFriendRow,
+  createEncryptedNoteRow,
   createMockSupabaseHarness,
-  createNoteRow,
+  createTestDek,
   SUPABASE_TEST_ORIGIN,
+  SUPABASE_TEST_USER_ID,
 } from '@/lib/__tests__/supabase-repo-test-helpers';
 import type { MockSupabaseHarness } from '@/lib/__tests__/supabase-repo-test-helpers';
+import { VaultLockedError, VaultSessionManager } from '@/lib/crypto/vault-session';
 import type { RepoErrorLike } from '@/lib/data/repo-helpers';
 import { SupabaseRepository } from '@/lib/data/supabase-repo';
 import {
@@ -36,9 +41,20 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+async function createUnlockedRepo(): Promise<{
+  repo: SupabaseRepository;
+  vaultSession: VaultSessionManager;
+  dek: CryptoKey;
+}> {
+  const dek = await createTestDek();
+  const vaultSession = new VaultSessionManager();
+  vaultSession.setUnlockedForTesting(SUPABASE_TEST_USER_ID, dek);
+  return { repo: new SupabaseRepository(vaultSession), vaultSession, dek };
+}
+
 describe('SupabaseRepository requestMagicLink (#12)', () => {
   it('appends sanitized next query parameter and omits root or unsafe values', async () => {
-    const repo = new SupabaseRepository();
+    const repo = new SupabaseRepository(new VaultSessionManager());
 
     await repo.requestMagicLink('Friend@Example.com', 'https://kith.app/', '/friends/123?tab=notes');
     expect(activeHarness.auth.signInWithOtp).toHaveBeenLastCalledWith({
@@ -56,9 +72,90 @@ describe('SupabaseRepository requestMagicLink (#12)', () => {
   });
 });
 
-describe('SupabaseRepository length limits (#13) and invalid UUID handling', () => {
+describe('SupabaseRepository E2EE persistence, length limits, and UUID handling', () => {
+  it('blocks data reads and writes with VaultLockedError when vault is locked', async () => {
+    const repo = new SupabaseRepository(new VaultSessionManager());
+    await expect(repo.listFriends()).rejects.toThrow(VaultLockedError);
+    await expect(repo.listAllNotes()).rejects.toThrow(VaultLockedError);
+    await expect(repo.createFriend({ firstName: 'Maya' })).rejects.toThrow(VaultLockedError);
+  });
+
+  it('encrypts friend and note payloads without sending plaintext columns to Postgres', async () => {
+    const { repo, dek } = await createUnlockedRepo();
+
+    // Create friend: capture encrypted payload and echo row back as DB would.
+    let capturedFriendId = '';
+    const friendInsertProxy = activeHarness.client.from as (table: string) => Record<string, unknown>;
+    void friendInsertProxy;
+
+    const savedFriendRow = await createEncryptedFriendRow(dek, {
+      id: 'friend-echo',
+      payload: { firstName: 'Maya', lastNameOrTag: 'Design studio', pinnedContext: 'Peanut allergy' },
+    });
+    activeHarness.queueOutcome({ data: savedFriendRow, error: null });
+    const createdFriend = await repo.createFriend({
+      firstName: 'Maya',
+      lastNameOrTag: 'Design studio',
+      pinnedContext: 'Peanut allergy',
+    });
+    const friendInsert = activeHarness.calls[0];
+    capturedFriendId = String(friendInsert.payload?.id ?? '');
+    expect(capturedFriendId.length).toBeGreaterThan(10);
+    expect(Object.keys(friendInsert.payload ?? {}).sort()).toEqual([
+      'encrypted_payload',
+      'id',
+      'key_version',
+    ]);
+    expect(JSON.stringify(friendInsert.payload)).not.toContain('Maya');
+    expect(JSON.stringify(friendInsert.payload)).not.toContain('Peanut allergy');
+    expect(createdFriend.firstName).toBe('Maya');
+
+    // Create note: verify sanitized HTML and zero plaintext in insert payload.
+    const savedNoteRow = await createEncryptedNoteRow(dek, {
+      id: 'note-echo',
+      friendId: 'friend-1',
+      payload: { contentHtml: '<p>Safe</p>', contentText: 'Safe', noteDate: '2026-11-27', isMeetup: false },
+    });
+    activeHarness.queueOutcome({ data: savedNoteRow, error: null });
+    const savedNote = await repo.createNote({
+      friendId: 'friend-1',
+      contentHtml: `<p>Safe</p><script>${'x'.repeat(120_000)}</script>`,
+      noteDate: '2026-11-27',
+      isMeetup: false,
+    });
+    const noteInsert = activeHarness.calls[1];
+    expect(Object.keys(noteInsert.payload ?? {}).sort()).toEqual([
+      'encrypted_payload',
+      'friend_id',
+      'id',
+      'key_version',
+    ]);
+    expect(JSON.stringify(noteInsert.payload)).not.toContain('Safe');
+    expect(JSON.stringify(noteInsert.payload)).not.toContain('2026-11-27');
+    expect(savedNote.contentHtml).toBe('<p>Safe</p>');
+    expect(savedNote.isMeetup).toBe(false);
+  });
+
+  it('sorts decrypted notes chronologically client-side (noteDate desc)', async () => {
+    const { repo, dek } = await createUnlockedRepo();
+    const olderRow = await createEncryptedNoteRow(dek, {
+      id: 'n-old',
+      createdAt: '2026-11-28T10:00:00.000Z',
+      payload: { contentHtml: '<p>Backdated</p>', contentText: 'Backdated', noteDate: '2026-10-01', isMeetup: true },
+    });
+    const newerRow = await createEncryptedNoteRow(dek, {
+      id: 'n-new',
+      createdAt: '2026-11-20T10:00:00.000Z',
+      payload: { contentHtml: '<p>Recent</p>', contentText: 'Recent', noteDate: '2026-11-25', isMeetup: true },
+    });
+    activeHarness.queueOutcome({ data: [olderRow, newerRow], error: null });
+
+    const notes = await repo.listAllNotes();
+    expect(notes.map((n) => n.id)).toEqual(['n-new', 'n-old']);
+  });
+
   it('enforces field length bounds before making DB calls on friend and note writes', async () => {
-    const repo = new SupabaseRepository();
+    const { repo } = await createUnlockedRepo();
 
     await expect(
       repo.createFriend({ firstName: 'a'.repeat(MAX_FRIEND_NAME_LENGTH + 1) }),
@@ -81,19 +178,10 @@ describe('SupabaseRepository length limits (#13) and invalid UUID handling', () 
       repo.updateNote('note-1', { contentHtml: tooLongNote }),
     ).rejects.toThrow('100,000 characters');
     expect(activeHarness.calls).toHaveLength(0);
-
-    activeHarness.queueOutcome({ data: createNoteRow({ content_html: '<p>Safe</p>', content_text: 'Safe' }), error: null });
-    const saved = await repo.createNote({
-      friendId: 'friend-1',
-      contentHtml: `<p>Safe</p><script>${'x'.repeat(120_000)}</script>`,
-      noteDate: '2026-11-27',
-      isMeetup: true,
-    });
-    expect(saved.contentHtml).toBe('<p>Safe</p>');
   });
 
   it('handles Postgres 22P02 invalid UUID responses gracefully', async () => {
-    const repo = new SupabaseRepository();
+    const { repo } = await createUnlockedRepo();
     const uuidErr: RepoErrorLike = { code: '22P02', message: 'invalid input syntax for type uuid' };
     activeHarness.queueOutcome({ data: null, error: uuidErr });
     activeHarness.queueOutcome({ data: null, error: uuidErr });
