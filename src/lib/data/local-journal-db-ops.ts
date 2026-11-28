@@ -121,6 +121,7 @@ export async function idbMergeRemoteSnapshotAtomic(
   remote: JournalSnapshot,
   nowIso: string,
   lastSyncedAt: string | null,
+  lastSyncedLocalAt: string | null = null,
 ): Promise<{ result: JournalMergeResult; writeSeq: number }> {
   const tx = db.transaction([FRIENDS_STORE, NOTES_STORE, TOMBSTONES_STORE, META_STORE], 'readwrite');
   const [friends, notes, rawTombstones, rawMeta] = await Promise.all([
@@ -138,7 +139,11 @@ export async function idbMergeRemoteSnapshotAtomic(
     tombstonePrunedBefore: meta.tombstonePrunedBefore,
     pendingAvatarDeletes: meta.pendingAvatarDeletes,
   };
-  const result = mergeJournalSnapshots(freshLocal, remote, { nowIso, lastSyncedAt });
+  const result = mergeJournalSnapshots(freshLocal, remote, {
+    nowIso,
+    lastSyncedAt,
+    lastSyncedLocalAt,
+  });
   if (result.localChanged) {
     writeSnapshotToTx(tx, result.merged, meta);
   }

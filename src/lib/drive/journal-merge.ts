@@ -22,8 +22,10 @@ export const AVATAR_DELETE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 export interface JournalMergeOptions {
   /** Authoritative ISO timestamp (preferably from Google Drive HTTP `Date` header). */
   nowIso?: string;
-  /** Last timestamp this device synced with the same Drive account. */
+  /** Last server-anchored timestamp this device synced with the same Drive account. */
   lastSyncedAt?: string | null;
+  /** Device-local clock timestamp captured at last sync (compared only against local `updatedAt`). */
+  lastSyncedLocalAt?: string | null;
 }
 
 /** Result of merging a local journal snapshot with a remote Google Drive snapshot. */
@@ -155,17 +157,20 @@ function pickWinningNote(local: Note, remote: Note): Note {
 function isDormantDeletedRecord(
   existsOnRemote: boolean,
   recordUpdatedAt: string,
-  lastSyncedAt: string | null,
+  lastSyncedServerAt: string | null,
+  lastSyncedLocalAt: string | null,
   remotePrunedBefore: string | null,
 ): boolean {
-  if (existsOnRemote || lastSyncedAt === null || remotePrunedBefore === null) {
+  if (existsOnRemote || lastSyncedServerAt === null || remotePrunedBefore === null) {
     return false;
   }
-  if (compareIsoTimestamps(lastSyncedAt, remotePrunedBefore) >= 0) {
+  // Server clock vs server clock: did this device miss pruned tombstones?
+  if (compareIsoTimestamps(lastSyncedServerAt, remotePrunedBefore) >= 0) {
     return false;
   }
-  // This device missed pruned tombstones; if record wasn't edited after last sync, treat as deleted.
-  return compareIsoTimestamps(recordUpdatedAt, lastSyncedAt) <= 0;
+  // Device clock vs device clock: was this record untouched locally since last sync?
+  const localBaseline = lastSyncedLocalAt ?? lastSyncedServerAt;
+  return compareIsoTimestamps(recordUpdatedAt, localBaseline) <= 0;
 }
 
 function canonicalSerialize(snapshot: JournalSnapshot): string {
@@ -246,6 +251,7 @@ export function mergeJournalSnapshots(
   const parsedNow = Date.parse(nowIso);
   const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
   const lastSyncedAt = options.lastSyncedAt ?? null;
+  const lastSyncedLocalAt = options.lastSyncedLocalAt ?? null;
   const remotePrunedBefore = remote.tombstonePrunedBefore ?? null;
 
   const { byKey: tombstonesByKey, prunedBefore } = mergeTombstones(
@@ -268,7 +274,13 @@ export function mergeJournalSnapshots(
     const remoteFriend = remoteFriendsById.get(id);
     if (
       localFriend !== undefined &&
-      isDormantDeletedRecord(remoteFriend !== undefined, localFriend.updatedAt, lastSyncedAt, remotePrunedBefore)
+      isDormantDeletedRecord(
+        remoteFriend !== undefined,
+        localFriend.updatedAt,
+        lastSyncedAt,
+        lastSyncedLocalAt,
+        remotePrunedBefore,
+      )
     ) {
       continue;
     }
@@ -301,7 +313,13 @@ export function mergeJournalSnapshots(
     const remoteNote = remoteNotesById.get(id);
     if (
       localNote !== undefined &&
-      isDormantDeletedRecord(remoteNote !== undefined, localNote.updatedAt, lastSyncedAt, remotePrunedBefore)
+      isDormantDeletedRecord(
+        remoteNote !== undefined,
+        localNote.updatedAt,
+        lastSyncedAt,
+        lastSyncedLocalAt,
+        remotePrunedBefore,
+      )
     ) {
       continue;
     }

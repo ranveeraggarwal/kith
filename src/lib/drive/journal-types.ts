@@ -93,6 +93,7 @@ export interface SyncMetaRecord {
   avatarsFolderId: string | null;
   journalFileId: string | null;
   lastSyncedAt: string | null;
+  lastSyncedLocalAt: string | null;
   dirty: boolean;
   localWriteSeq: number;
   lastAccountSub: string | null;

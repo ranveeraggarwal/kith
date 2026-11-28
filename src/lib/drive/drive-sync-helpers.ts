@@ -141,6 +141,7 @@ export async function reconcileSkippedRevisions(
   newHeadRevisionId: string | null,
   serverDateIso: string,
   lastSyncedAt: string | null,
+  lastSyncedLocalAt: string | null,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
 ): Promise<{ merged: JournalSnapshot; writeSeq: number; localChanged: boolean } | null> {
@@ -150,10 +151,17 @@ export async function reconcileSkippedRevisions(
   }
   const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
   const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : revisionIds.length - 1;
+  if (startIdx >= 0 && endIdx >= 0 && endIdx <= startIdx + 1) {
+    // No intervening content revision exists (Drive incremented `version` for internal metadata only).
+    return null;
+  }
   const skippedIds =
     startIdx >= 0 && endIdx > startIdx + 1
       ? revisionIds.slice(startIdx + 1, endIdx)
       : revisionIds.slice(-3, -1);
+  if (skippedIds.length === 0) {
+    return null;
+  }
 
   let mergedSnapshot: JournalSnapshot | null = null;
   let latestWriteSeq = (await db.getSyncMeta()).localWriteSeq;
@@ -162,7 +170,12 @@ export async function reconcileSkippedRevisions(
   for (const revId of skippedIds) {
     const revSnapshot = await downloadDriveJournalRevision(accessToken, fileId, revId, fetchImpl, signal);
     if (revSnapshot !== null) {
-      const atomic = await db.mergeRemoteSnapshotAtomic(revSnapshot, serverDateIso, lastSyncedAt);
+      const atomic = await db.mergeRemoteSnapshotAtomic(
+        revSnapshot,
+        serverDateIso,
+        lastSyncedAt,
+        lastSyncedLocalAt,
+      );
       mergedSnapshot = atomic.result.merged;
       latestWriteSeq = atomic.writeSeq;
       if (atomic.result.localChanged) {

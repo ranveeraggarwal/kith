@@ -67,9 +67,9 @@ export class LocalJournalDb {
     return this.dbPromise;
   }
 
-  async readSnapshot(): Promise<JournalSnapshot> {
+  async readSnapshotWithSeq(): Promise<{ snapshot: JournalSnapshot; writeSeq: number }> {
     if (this.memory !== null) {
-      return this.memory.readSnapshot();
+      return this.memory.readSnapshotWithSeq();
     }
     const db = await this.getDatabase();
     const tx = db.transaction([FRIENDS_STORE, NOTES_STORE, TOMBSTONES_STORE, META_STORE], 'readonly');
@@ -81,13 +81,20 @@ export class LocalJournalDb {
     ]);
     const meta = normalizeSyncMeta(rawMeta);
     return {
-      schemaVersion: JOURNAL_SCHEMA_VERSION,
-      friends,
-      notes,
-      tombstones: rawTombstones.map((row) => ({ id: row.id, kind: row.kind, deletedAt: row.deletedAt })),
-      tombstonePrunedBefore: meta.tombstonePrunedBefore,
-      pendingAvatarDeletes: meta.pendingAvatarDeletes,
+      snapshot: {
+        schemaVersion: JOURNAL_SCHEMA_VERSION,
+        friends,
+        notes,
+        tombstones: rawTombstones.map((row) => ({ id: row.id, kind: row.kind, deletedAt: row.deletedAt })),
+        tombstonePrunedBefore: meta.tombstonePrunedBefore,
+        pendingAvatarDeletes: meta.pendingAvatarDeletes,
+      },
+      writeSeq: meta.localWriteSeq,
     };
+  }
+
+  async readSnapshot(): Promise<JournalSnapshot> {
+    return (await this.readSnapshotWithSeq()).snapshot;
   }
 
   async replaceSnapshot(snapshot: JournalSnapshot): Promise<void> {
@@ -232,11 +239,18 @@ export class LocalJournalDb {
     remote: JournalSnapshot,
     nowIso: string,
     lastSyncedAt: string | null,
+    lastSyncedLocalAt: string | null = null,
   ): Promise<{ result: JournalMergeResult; writeSeq: number }> {
     if (this.memory !== null) {
-      return this.memory.mergeRemoteSnapshotAtomic(remote, nowIso, lastSyncedAt);
+      return this.memory.mergeRemoteSnapshotAtomic(remote, nowIso, lastSyncedAt, lastSyncedLocalAt);
     }
-    return idbMergeRemoteSnapshotAtomic(await this.getDatabase(), remote, nowIso, lastSyncedAt);
+    return idbMergeRemoteSnapshotAtomic(
+      await this.getDatabase(),
+      remote,
+      nowIso,
+      lastSyncedAt,
+      lastSyncedLocalAt,
+    );
   }
 
   async resetAvatarDriveLinks(): Promise<void> {

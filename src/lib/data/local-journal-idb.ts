@@ -43,6 +43,7 @@ export const DEFAULT_SYNC_META: SyncMetaRecord = {
   avatarsFolderId: null,
   journalFileId: null,
   lastSyncedAt: null,
+  lastSyncedLocalAt: null,
   dirty: false,
   localWriteSeq: 0,
   lastAccountSub: null,
@@ -61,6 +62,7 @@ export function normalizeSyncMeta(raw: Partial<SyncMetaRecord> | undefined): Syn
     avatarsFolderId: raw?.avatarsFolderId ?? null,
     journalFileId: raw?.journalFileId ?? null,
     lastSyncedAt: raw?.lastSyncedAt ?? null,
+    lastSyncedLocalAt: raw?.lastSyncedLocalAt ?? null,
     dirty: raw?.dirty === true,
     localWriteSeq: typeof raw?.localWriteSeq === 'number' && Number.isFinite(raw.localWriteSeq)
       ? raw.localWriteSeq
@@ -107,9 +109,8 @@ export function hasIndexedDbRuntime(): boolean {
 }
 
 /**
- * Opens Kith's IndexedDB database with `onversionchange`, `onblocked`, and a
- * bounded open timeout. Throws `StorageUnavailableError` if the browser blocks
- * or fails to open IndexedDB (never silently switching to ephemeral RAM).
+ * Opens Kith's IndexedDB database with `onversionchange`, `onblocked` grace
+ * waiting, late-open connection cleanup, and a bounded open timeout.
  */
 export function openJournalIdb(
   dbName: string,
@@ -122,12 +123,16 @@ export function openJournalIdb(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let wasBlocked = false;
     const finishResolve = (db: IDBDatabase): void => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timeoutId);
-        resolve(db);
+      if (settled) {
+        // If open succeeded after timeout/failure, close immediately so it never blocks future upgrades.
+        db.close();
+        return;
       }
+      settled = true;
+      clearTimeout(timeoutId);
+      resolve(db);
     };
     const finishReject = (error: Error): void => {
       if (!settled) {
@@ -140,7 +145,9 @@ export function openJournalIdb(
     const timeoutId = setTimeout(() => {
       finishReject(
         new StorageUnavailableError(
-          'Opening local storage timed out. Close other Kith tabs and refresh.',
+          wasBlocked
+            ? 'Another Kith tab is blocking a storage update. Close other tabs and reload.'
+            : 'Opening local storage timed out. Close other Kith tabs and refresh.',
         ),
       );
     }, IDB_OPEN_TIMEOUT_MS);
@@ -163,14 +170,15 @@ export function openJournalIdb(
         }
       };
       request.onblocked = () => {
-        finishReject(
-          new StorageUnavailableError(
-            'Another Kith tab is blocking a storage update. Close other tabs and reload.',
-          ),
-        );
+        // Wait up to IDB_OPEN_TIMEOUT_MS for other tabs' onversionchange handlers to close cleanly.
+        wasBlocked = true;
       };
       request.onsuccess = () => {
         const db = request.result;
+        if (settled) {
+          db.close();
+          return;
+        }
         db.onversionchange = () => {
           db.close();
           onClosed();

@@ -121,10 +121,14 @@ describe('mergeJournalSnapshots & parseJournalSnapshot', () => {
     expect(result.merged.tombstonePrunedBefore).toBe('2026-01-01T00:00:00.000Z');
   });
 
-  it('prevents dormant devices (>90d) from resurrecting deleted friends using tombstonePrunedBefore', () => {
+  it('prevents dormant devices (>90d) from resurrecting deleted friends using separate server and local clocks', () => {
+    // Device clock was 2 days ahead of server clock when it last synced, and user created f-offline after last sync.
     const dormantLocal = makeSnapshot({
-      friends: [makeFriend({ id: 'f-ex', updatedAt: '2026-05-01T00:00:00.000Z' })],
-      notes: [makeNote({ id: 'n-ex', friendId: 'f-ex', updatedAt: '2026-05-01T00:00:00.000Z' })],
+      friends: [
+        makeFriend({ id: 'f-ex', updatedAt: '2026-06-02T00:00:00.000Z' }),
+        makeFriend({ id: 'f-offline', updatedAt: '2026-06-04T00:00:00.000Z' }),
+      ],
+      notes: [makeNote({ id: 'n-ex', friendId: 'f-ex', updatedAt: '2026-06-02T00:00:00.000Z' })],
     });
     const prunedRemote = makeSnapshot({
       friends: [],
@@ -136,8 +140,9 @@ describe('mergeJournalSnapshots & parseJournalSnapshot', () => {
     const result = mergeJournalSnapshots(dormantLocal, prunedRemote, {
       nowIso: '2026-11-28T10:00:00.000Z',
       lastSyncedAt: '2026-06-01T00:00:00.000Z',
+      lastSyncedLocalAt: '2026-06-03T00:00:00.000Z',
     });
-    expect(result.merged.friends).toEqual([]);
+    expect(result.merged.friends.map((f) => f.id)).toEqual(['f-offline']);
     expect(result.merged.notes).toEqual([]);
   });
 

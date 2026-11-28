@@ -191,6 +191,7 @@ export async function applyAccountConflictStrategy(
     avatarsFolderId: null,
     journalFileId: null,
     lastSyncedAt: null,
+    lastSyncedLocalAt: null,
     lastAccountSub: conflict.newSub,
     lastAccountEmail: conflict.newEmail,
     lastKnownConfigured: true,

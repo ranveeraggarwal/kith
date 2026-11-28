@@ -70,9 +70,12 @@ export async function runDriveSyncCycle(
   let nextJournalFileId = journalFiles.primaryFileId;
   let remoteDataArrived = false;
   let avatarIdsReadyToTrash: string[] = [];
-  let finalSnapshot = await db.readSnapshot();
-  let syncWriteSeq = (await db.getSyncMeta()).localWriteSeq;
+  // Read initial local snapshot and writeSeq in a single transaction (closes first-upload race).
+  const initialRead = await db.readSnapshotWithSeq();
+  let finalSnapshot = initialRead.snapshot;
+  let syncWriteSeq = initialRead.writeSeq;
   let serverDateIso = new Date().toISOString();
+  const syncLocalIso = new Date().toISOString();
   let mustUpload = initialMeta.dirty || linkedAvatars;
 
   for (const dupId of journalFiles.duplicateFileIds) {
@@ -82,6 +85,7 @@ export async function runDriveSyncCycle(
         dupDownloaded.snapshot,
         dupDownloaded.serverDateIso,
         initialMeta.lastSyncedAt,
+        initialMeta.lastSyncedLocalAt,
       );
       finalSnapshot = atomicDup.result.merged;
       syncWriteSeq = atomicDup.writeSeq;
@@ -107,6 +111,7 @@ export async function runDriveSyncCycle(
         remote.snapshot,
         serverDateIso,
         initialMeta.lastSyncedAt,
+        initialMeta.lastSyncedLocalAt,
       );
       finalSnapshot = atomic.result.merged;
       syncWriteSeq = atomic.writeSeq;
@@ -143,11 +148,11 @@ export async function runDriveSyncCycle(
           signal,
         );
         nextJournalFileId = uploaded.fileId;
-        const concurrentWriteDetected =
+        const versionJumped =
           fetchedVersion !== null &&
           uploaded.version !== null &&
           uploaded.version > fetchedVersion + 1;
-        if (!concurrentWriteDetected) {
+        if (!versionJumped) {
           break;
         }
         const reconciled = await reconcileSkippedRevisions(
@@ -158,19 +163,18 @@ export async function runDriveSyncCycle(
           uploaded.headRevisionId,
           serverDateIso,
           initialMeta.lastSyncedAt,
+          initialMeta.lastSyncedLocalAt,
           fetchImpl,
           signal,
         );
         fetchedVersion = uploaded.version;
         fetchedHeadRevisionId = uploaded.headRevisionId;
-        if (reconciled === null) {
+        if (reconciled === null || !reconciled.localChanged) {
           break;
         }
         finalSnapshot = reconciled.merged;
         syncWriteSeq = reconciled.writeSeq;
-        if (reconciled.localChanged) {
-          remoteDataArrived = true;
-        }
+        remoteDataArrived = true;
       } catch (error: unknown) {
         if (error instanceof DriveNotFoundError && nextJournalFileId !== null) {
           nextJournalFileId = null;
@@ -225,6 +229,7 @@ export async function runDriveSyncCycle(
     avatarsFolderId: folders.avatarsFolderId,
     journalFileId: nextJournalFileId,
     lastSyncedAt: syncedAt,
+    lastSyncedLocalAt: syncLocalIso,
     missingAvatarDriveIds: nextMissingIds,
   });
 

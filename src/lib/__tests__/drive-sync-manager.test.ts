@@ -287,4 +287,60 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     expect(manager.getSnapshot().connected).toBe(false);
     expect((await db.readSnapshot()).friends).toHaveLength(0);
   });
+
+  it('skips extra downloads and re-PATCH when Drive version jumps by +2 with adjacent headRevisionId', async () => {
+    const db = new LocalJournalDb('test-adjacent-revisions');
+    await db.putFriend({
+      id: 'f-1',
+      firstName: 'Maya',
+      lastNameOrTag: null,
+      pinnedContext: '',
+      avatarKey: null,
+      avatarDriveFileId: null,
+      avatarMimeType: null,
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:00:00.000Z',
+    });
+
+    let patchCount = 0;
+    let revDownloadCount = 0;
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        const q = new URL(url).searchParams.get('q') ?? '';
+        if (q.includes("value='root'")) {
+          return new Response(JSON.stringify({ files: [{ id: 'r1', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
+        }
+        if (q.includes("value='avatars'")) {
+          return new Response(JSON.stringify({ files: [{ id: 'a1', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
+        }
+        if (q.includes("value='journal'")) {
+          return new Response(JSON.stringify({ files: [{ id: 'j1', createdTime: '2026-11-01T00:00:00Z', parents: ['r1'] }] }), { status: 200 });
+        }
+      }
+      if (url.includes('/files/j1?fields=')) {
+        return new Response(JSON.stringify({ id: 'j1', version: '5', headRevisionId: 'rev-5' }), { status: 200 });
+      }
+      if (url.includes('/files/j1?alt=media')) {
+        return new Response(JSON.stringify({ schemaVersion: 1, friends: [], notes: [], tombstones: [] }), { status: 200 });
+      }
+      if (url.includes('upload/drive/v3/files/j1') && method === 'PATCH') {
+        patchCount += 1;
+        return new Response(JSON.stringify({ id: 'j1', version: '7', headRevisionId: 'rev-6' }), { status: 200 });
+      }
+      if (url.includes('/files/j1/revisions?')) {
+        // Adjacent content revisions: rev-5 -> rev-6 (no intervening content writer)
+        return new Response(JSON.stringify({ revisions: [{ id: 'rev-5' }, { id: 'rev-6' }] }), { status: 200 });
+      }
+      if (url.includes('/files/j1/revisions/')) {
+        revDownloadCount += 1;
+      }
+      return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+    });
+
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    expect(patchCount).toBe(1);
+    expect(revDownloadCount).toBe(0);
+  });
 });

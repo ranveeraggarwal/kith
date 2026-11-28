@@ -36,6 +36,10 @@ export class MemoryJournalStore {
     };
   }
 
+  readSnapshotWithSeq(): { snapshot: JournalSnapshot; writeSeq: number } {
+    return { snapshot: this.readSnapshot(), writeSeq: this.meta.localWriteSeq };
+  }
+
   replaceSnapshot(snapshot: JournalSnapshot): void {
     this.friends.clear();
     this.notes.clear();
@@ -140,9 +144,14 @@ export class MemoryJournalStore {
     remote: JournalSnapshot,
     nowIso: string,
     lastSyncedAt: string | null,
+    lastSyncedLocalAt: string | null = null,
   ): { result: JournalMergeResult; writeSeq: number } {
     const freshLocal = this.readSnapshot();
-    const result = mergeJournalSnapshots(freshLocal, remote, { nowIso, lastSyncedAt });
+    const result = mergeJournalSnapshots(freshLocal, remote, {
+      nowIso,
+      lastSyncedAt,
+      lastSyncedLocalAt,
+    });
     if (result.localChanged) {
       this.replaceSnapshot(result.merged);
     }
