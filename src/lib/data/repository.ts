@@ -24,6 +24,7 @@ export interface KithRepository {
   requestMagicLink(
     email: string,
     redirectOrigin: string,
+    nextPath?: string,
   ): Promise<MagicLinkResult>;
   completePreviewSignIn(email: string): Promise<SessionUser>;
   signOut(): Promise<void>;

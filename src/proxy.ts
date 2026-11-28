@@ -1,5 +1,5 @@
 /**
- * @fileoverview Next.js middleware for Supabase SSR session cookie refresh and
+ * @fileoverview Next.js proxy for Supabase SSR session cookie refresh and
  * route protection. Passes through in Local Preview Mode where sessions live
  * in browser localStorage.
  */
@@ -32,8 +32,8 @@ function buildRedirectWithCookies(
   return redirectResponse;
 }
 
-/** Creates a cookie-bridged Supabase SSR client for middleware session refresh. */
-function createMiddlewareSupabaseClient(
+/** Creates a cookie-bridged Supabase SSR client for proxy session refresh. */
+function createProxySupabaseClient(
   request: NextRequest,
   credentials: { url: string; anonKey: string },
   onResponseUpdate: (nextResponse: NextResponse) => void,
@@ -61,16 +61,16 @@ function createMiddlewareSupabaseClient(
  * Refreshes the Supabase auth cookie and enforces authentication redirects
  * when live Supabase credentials are configured.
  *
- * @param request Incoming Next.js middleware request.
+ * @param request Incoming Next.js proxy request.
  */
-export async function middleware(request: NextRequest): Promise<NextResponse> {
+export async function proxy(request: NextRequest): Promise<NextResponse> {
   const credentials = getSupabaseCredentials();
   if (credentials === null) {
     return NextResponse.next();
   }
 
   let response = NextResponse.next({ request });
-  const supabase = createMiddlewareSupabaseClient(request, credentials, (updated) => {
+  const supabase = createProxySupabaseClient(request, credentials, (updated) => {
     response = updated;
   });
 

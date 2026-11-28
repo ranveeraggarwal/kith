@@ -12,6 +12,8 @@ out/
 
 # Testing & coverage
 coverage/
+playwright-report/
+test-results/
 
 # Misc
 .DS_Store

@@ -47,11 +47,10 @@ export default function LoginPage(): ReactNode {
 
   useEffect(() => {
     let active = true;
-    if (new URLSearchParams(window.location.search).get('error') === 'auth_callback_failed') {
-      setErrorMessage(AUTH_CALLBACK_ERROR);
-    }
 
     async function checkExistingSession(): Promise<void> {
+      const hasAuthCallbackError =
+        new URLSearchParams(window.location.search).get('error') === 'auth_callback_failed';
       try {
         const user = await repo.getCurrentUser();
         if (active && user !== null) {
@@ -62,6 +61,9 @@ export default function LoginPage(): ReactNode {
         // Ignore transient lookup errors and allow manual sign-in.
       }
       if (active) {
+        if (hasAuthCallbackError) {
+          setErrorMessage(AUTH_CALLBACK_ERROR);
+        }
         setCheckingSession(false);
       }
     }
