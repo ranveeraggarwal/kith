@@ -17,6 +17,8 @@ export interface CspOptions {
 }
 
 const UNSAFE_URL_CHAR_PATTERN = /[\u0000-\u0020\u007f;,]/;
+const SAFE_HOSTNAME_PATTERN =
+  /^(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9a-fA-F:]+\])$/;
 const NONCE_DISALLOWED_CHAR_PATTERN = /[^A-Za-z0-9+/=_-]/g;
 
 /**
@@ -75,7 +77,7 @@ export function parseSafeHttpOrigin(
     }
     if (
       parsed.origin === 'null' ||
-      parsed.hostname.length === 0 ||
+      !SAFE_HOSTNAME_PATTERN.test(parsed.hostname) ||
       UNSAFE_URL_CHAR_PATTERN.test(parsed.origin)
     ) {
       return null;

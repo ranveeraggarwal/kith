@@ -8,24 +8,47 @@ const ENCODED_CONTROL_PATTERN = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
 const ENCODED_BACKSLASH_PATTERN = /%5c/i;
 
 function matchesAuthRoute(pathname: string): boolean {
-  const lower = pathname.toLowerCase();
+  const collapsed = pathname.replace(/\/+/g, '/').toLowerCase();
   return (
-    lower === '/login' ||
-    lower.startsWith('/login/') ||
-    lower === '/auth/callback' ||
-    lower.startsWith('/auth/callback/')
+    collapsed === '/login' ||
+    collapsed.startsWith('/login/') ||
+    collapsed === '/auth/callback' ||
+    collapsed.startsWith('/auth/callback/')
   );
 }
 
-function isSelfReferentialAuthPath(pathname: string): boolean {
-  if (matchesAuthRoute(pathname)) {
+function decodePathnameSafely(pathname: string): string | null {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+}
+
+function isUnsafeResolvedPathname(pathname: string, baseUrl: URL): boolean {
+  if (pathname.startsWith('//') || matchesAuthRoute(pathname)) {
     return true;
   }
-  try {
-    return matchesAuthRoute(decodeURIComponent(pathname));
-  } catch {
-    return false;
+
+  const decodedPathname = decodePathnameSafely(pathname);
+  if (decodedPathname === null) {
+    return true;
   }
+  if (
+    decodedPathname.startsWith('//') ||
+    decodedPathname.includes('\\') ||
+    ASCII_CONTROL_PATTERN.test(decodedPathname) ||
+    matchesAuthRoute(decodedPathname)
+  ) {
+    return true;
+  }
+
+  const reResolved = new URL(decodedPathname, baseUrl);
+  return (
+    reResolved.origin !== baseUrl.origin ||
+    reResolved.pathname.startsWith('//') ||
+    matchesAuthRoute(reResolved.pathname)
+  );
 }
 
 /**
@@ -64,8 +87,7 @@ export function resolveSafeNextPath(
     const resolved = new URL(candidate, baseUrl);
     if (
       resolved.origin !== baseUrl.origin ||
-      resolved.pathname.startsWith('//') ||
-      isSelfReferentialAuthPath(resolved.pathname)
+      isUnsafeResolvedPathname(resolved.pathname, baseUrl)
     ) {
       return '/';
     }

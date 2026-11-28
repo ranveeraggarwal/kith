@@ -95,6 +95,8 @@ function createProxySupabaseClient(
   csp: string,
   onResponseUpdate: (nextResponse: NextResponse) => void,
 ): ReturnType<typeof createServerClient> {
+  const accumulatedCookies = new Map<string, CookieToSet>();
+
   return createServerClient(credentials.url, credentials.anonKey, {
     cookies: {
       getAll() {
@@ -103,9 +105,10 @@ function createProxySupabaseClient(
       setAll(cookiesToSet: CookieToSet[]) {
         for (const cookie of cookiesToSet) {
           request.cookies.set(cookie.name, cookie.value);
+          accumulatedCookies.set(cookie.name, cookie);
         }
         const updatedResponse = buildNextWithCsp(request, nonce, csp);
-        for (const cookie of cookiesToSet) {
+        for (const cookie of accumulatedCookies.values()) {
           updatedResponse.cookies.set(cookie.name, cookie.value, cookie.options);
         }
         onResponseUpdate(updatedResponse);

@@ -21,7 +21,7 @@ interface MockGetUserResult {
 }
 
 const mockGetUser = vi.fn<() => Promise<MockGetUserResult>>();
-let pendingRefreshCookies: CookieToSet[] = [];
+let pendingRefreshCookieBatches: CookieToSet[][] = [];
 
 vi.mock('@supabase/ssr', () => ({
   createServerClient: (
@@ -31,8 +31,8 @@ vi.mock('@supabase/ssr', () => ({
   ) => ({
     auth: {
       getUser: async (): Promise<MockGetUserResult> => {
-        if (pendingRefreshCookies.length > 0) {
-          options.cookies.setAll(pendingRefreshCookies);
+        for (const batch of pendingRefreshCookieBatches) {
+          options.cookies.setAll(batch);
         }
         return mockGetUser();
       },
@@ -72,7 +72,7 @@ function extractNonceFromCsp(csp: string | null): string | null {
 
 beforeEach(() => {
   mockGetUser.mockReset();
-  pendingRefreshCookies = [];
+  pendingRefreshCookieBatches = [];
 });
 
 afterEach(() => {
@@ -176,17 +176,11 @@ describe('proxy', () => {
   it('preserves refreshed cookies, forwarded x-nonce, and CSP header when Supabase setAll runs', async () => {
     stubSupabaseEnv();
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
-    pendingRefreshCookies = [
-      {
-        name: 'sb-access-token',
-        value: 'refreshed-jwt',
-        options: { path: '/', httpOnly: true },
-      },
+    pendingRefreshCookieBatches = [
+      [{ name: 'sb-access-token', value: 'refreshed-jwt', options: { path: '/', httpOnly: true } }],
     ];
 
-    const response = await proxy(
-      new NextRequest(`${APP_ORIGIN}/friends/abc`),
-    );
+    const response = await proxy(new NextRequest(`${APP_ORIGIN}/friends/abc`));
     const responseCsp = response.headers.get('content-security-policy');
     const nonce = extractNonceFromCsp(responseCsp);
 
@@ -194,28 +188,44 @@ describe('proxy', () => {
     expect(response.cookies.get('sb-access-token')?.value).toBe('refreshed-jwt');
     expect(nonce).not.toBeNull();
     expect(response.headers.get('x-middleware-request-x-nonce')).toBe(nonce);
-    expect(
-      response.headers.get('x-middleware-request-content-security-policy'),
-    ).toBe(responseCsp);
+    expect(response.headers.get('x-middleware-request-content-security-policy')).toBe(responseCsp);
   });
 
   it('carries refreshed cookies and CSP onto redirects triggered after setAll', async () => {
     stubSupabaseEnv();
     mockGetUser.mockResolvedValue({ data: { user: null } });
-    pendingRefreshCookies = [
-      {
-        name: 'sb-refresh-token',
-        value: '',
-        options: { path: '/', maxAge: 0 },
-      },
+    pendingRefreshCookieBatches = [
+      [{ name: 'sb-refresh-token', value: '', options: { path: '/', maxAge: 0 } }],
     ];
 
     const response = await proxy(new NextRequest(`${APP_ORIGIN}/friends/xyz`));
     expect(response.status).toBe(307);
-    expect(response.headers.get('location')).toBe(
-      `${APP_ORIGIN}/login?next=%2Ffriends%2Fxyz`,
-    );
+    expect(response.headers.get('location')).toBe(`${APP_ORIGIN}/login?next=%2Ffriends%2Fxyz`);
     expect(response.cookies.get('sb-refresh-token')).toBeDefined();
     expect(response.headers.get('content-security-policy')).toContain("'nonce-");
+  });
+
+  it('retains all cookies, attributes, CSP, and x-nonce across multiple sequential setAll calls', async () => {
+    stubSupabaseEnv();
+    pendingRefreshCookieBatches = [
+      [{ name: 'cookie-a', value: 'val-a', options: { path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 } }],
+      [{ name: 'cookie-b', value: 'val-b', options: { path: '/', httpOnly: true, secure: true, sameSite: 'strict', maxAge: 7200 } }],
+    ];
+
+    mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const passThrough = await proxy(new NextRequest(`${APP_ORIGIN}/friends/abc`));
+    const csp = passThrough.headers.get('content-security-policy');
+    const nonce = extractNonceFromCsp(csp);
+    expect(passThrough.cookies.get('cookie-a')).toMatchObject({ value: 'val-a', httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 });
+    expect(passThrough.cookies.get('cookie-b')).toMatchObject({ value: 'val-b', httpOnly: true, secure: true, sameSite: 'strict', maxAge: 7200 });
+    expect(nonce).not.toBeNull();
+    expect(passThrough.headers.get('x-middleware-request-x-nonce')).toBe(nonce);
+
+    mockGetUser.mockResolvedValue({ data: { user: null } });
+    const redirect = await proxy(new NextRequest(`${APP_ORIGIN}/friends/abc`));
+    expect(redirect.status).toBe(307);
+    expect(redirect.cookies.get('cookie-a')).toMatchObject({ value: 'val-a', httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 });
+    expect(redirect.cookies.get('cookie-b')).toMatchObject({ value: 'val-b', httpOnly: true, secure: true, sameSite: 'strict', maxAge: 7200 });
+    expect(redirect.headers.get('content-security-policy')).toContain("'nonce-");
   });
 });

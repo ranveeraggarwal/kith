@@ -54,24 +54,35 @@ describe('resolveSafeNextPath', () => {
     expect(resolveSafeNextPath('/friends/123', 'file:///etc/passwd')).toBe('/');
   });
 
-  it('rejects self-referential auth paths to prevent redirect loops', () => {
-    const authLoopCandidates = [
+  it('rejects self-referential auth paths, double slashes, encoded slashes, and malformed percent-encoding', () => {
+    const blockedAuthAndEncodedCandidates = [
       '/login',
       '/login/',
       '/login?next=/login',
       '/login#top',
       '/login/reset',
+      '/login//reset',
       '/LOGIN',
       '/Login/verify',
       '/%6cogin',
+      '/%6cogin/%ZZ',
+      '/friends/%ZZ',
+      '/%2f/evil.com',
+      '/%2F/evil.com',
+      '/%2f%2fevil.com',
+      '/%2f/login',
+      '/%2f%2flogin',
+      '/friends/..%2flogin',
+      '/friends/..%2f/evil.com',
       '/auth/callback',
+      '/auth//callback',
       '/auth/callback/',
       '/auth/callback?code=x',
       '/auth/callback/extra',
       '/AUTH/CALLBACK',
     ];
 
-    for (const candidate of authLoopCandidates) {
+    for (const candidate of blockedAuthAndEncodedCandidates) {
       expect(resolveSafeNextPath(candidate, ORIGIN)).toBe('/');
     }
   });
@@ -82,6 +93,9 @@ describe('resolveSafeNextPath', () => {
     expect(resolveSafeNextPath('/friends/auth/callback', ORIGIN)).toBe(
       '/friends/auth/callback',
     );
+    expect(
+      resolveSafeNextPath('/friends/abc?from=login&tab=notes#top', ORIGIN),
+    ).toBe('/friends/abc?from=login&tab=notes#top');
   });
 });
 

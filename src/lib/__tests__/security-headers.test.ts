@@ -42,14 +42,20 @@ describe('generateCspNonce', () => {
 
 describe('parseSafeHttpOrigin', () => {
   it('extracts normalized origins for valid http and https URLs', () => {
-    expect(parseSafeHttpOrigin('https://abc.supabase.co')).toBe(
-      'https://abc.supabase.co',
+    expect(parseSafeHttpOrigin('https://abc-123.supabase.co')).toBe(
+      'https://abc-123.supabase.co',
     );
     expect(parseSafeHttpOrigin('https://abc.supabase.co/rest/v1?x=1')).toBe(
       'https://abc.supabase.co',
     );
+    expect(parseSafeHttpOrigin('http://localhost:54321')).toBe(
+      'http://localhost:54321',
+    );
     expect(parseSafeHttpOrigin('http://127.0.0.1:54321/')).toBe(
       'http://127.0.0.1:54321',
+    );
+    expect(parseSafeHttpOrigin('http://[::1]:54321')).toBe(
+      'http://[::1]:54321',
     );
   });
 
@@ -66,6 +72,11 @@ describe('parseSafeHttpOrigin', () => {
       "https://abc.supabase.co; script-src 'unsafe-inline'",
       'https://abc.supabase.co\r\nX-Injected: 1',
       'https://abc.supabase.co https://evil.example',
+      "https://x.supabase.co'unsafe-inline'",
+      "https://'unsafe-inline'",
+      'https://*.evil.com',
+      'https://x.supabase.co"evil',
+      'https://x.supabase.co`evil',
     ];
 
     for (const candidate of invalidInputs) {
