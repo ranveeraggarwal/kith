@@ -73,6 +73,7 @@ export async function saveEncryptedNoteDraft(
   dek: CryptoKey,
   userId: string,
   storage?: Storage,
+  shouldCommit?: () => boolean,
 ): Promise<void> {
   const targetStorage = resolveStorage(storage);
   if (targetStorage === null) {
@@ -96,6 +97,9 @@ export async function saveEncryptedNoteDraft(
       payload,
       buildDraftAad(userId, friendId, getDraftScope(noteId)),
     );
+    if (shouldCommit !== undefined && !shouldCommit()) {
+      return;
+    }
     const wrapped: StoredEncryptedDraft = { encrypted: true, payload: encryptedPayload };
     targetStorage.setItem(key, JSON.stringify(wrapped));
   } catch {

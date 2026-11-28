@@ -191,4 +191,25 @@ describe('SupabaseRepository E2EE persistence, length limits, and UUID handling'
     expect(await repo.listNotesForFriend('not-a-uuid')).toEqual([]);
     await expect(repo.updateFriend('not-a-uuid', { avatarUrl: null })).rejects.toThrow('Friend not found.');
   });
+
+  it('skips individual corrupt rows in lists while throwing if every row fails decryption', async () => {
+    const { repo, dek } = await createUnlockedRepo();
+    const otherDek = await createTestDek('other-user');
+
+    const validFriend = await createEncryptedFriendRow(dek, { id: 'f-good', payload: { firstName: 'Maya' } });
+    const corruptFriend = { ...validFriend, id: 'f-bad', encrypted_payload: '{"v":1,"iv":"bad","ct":"bad"}' };
+    activeHarness.queueOutcome({ data: [validFriend, corruptFriend], error: null });
+    const friends = await repo.listFriends();
+    expect(friends.map((item) => item.id)).toEqual(['f-good']);
+
+    const validNote = await createEncryptedNoteRow(dek, { id: 'n-good', payload: { contentHtml: '<p>Ok</p>', contentText: 'Ok' } });
+    const foreignNote = await createEncryptedNoteRow(otherDek, { id: 'n-foreign', userId: 'other-user' });
+    activeHarness.queueOutcome({ data: [validNote, foreignNote], error: null });
+    const notes = await repo.listAllNotes();
+    expect(notes.map((item) => item.id)).toEqual(['n-good']);
+
+    // When every row in a non-empty list fails decryption, surface an error instead of empty state.
+    activeHarness.queueOutcome({ data: [corruptFriend], error: null });
+    await expect(repo.listFriends()).rejects.toThrow('Could not decrypt your friends list');
+  });
 });

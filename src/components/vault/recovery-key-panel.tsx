@@ -110,8 +110,9 @@ export function RecoveryKeyPanel({
 
       <p className={styles.recoveryWarning}>
         Kith encrypts your friends, notes, and photos on your device before saving them.
-        Because the server never sees your passphrase, this recovery key is the only way to
-        regain access if you forget your passphrase.
+        This recovery key is the only way to regain access if you forget your passphrase.
+        If you ever misplace it while still unlocked, you can generate a replacement in{' '}
+        <strong>Vault security</strong>.
       </p>
     </div>
   );

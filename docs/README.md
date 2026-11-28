@@ -128,8 +128,17 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith starts in 
    - `supabase/migrations/0002_private_avatars.sql`
    - `supabase/migrations/0003_length_limits.sql`
    - `supabase/migrations/0004_e2ee_vault.sql`
+   > **Warning (existing plaintext projects):** `0004_e2ee_vault.sql` is a **clean-slate migration**. On a database that still has the legacy plaintext `friends.first_name` column, it **truncates `public.notes` and `public.friends`** before dropping all plaintext columns—back up or export any existing data first. Because SQL migrations cannot safely delete binary files from Supabase Storage, also empty any pre-existing unencrypted photos via **Supabase Dashboard → Storage → `avatars` → Empty bucket** after running `0004_e2ee_vault.sql`.
 4. Under **Supabase Dashboard → Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/callback**` to **Redirect URLs** so deep-link `?next=` query parameters match your allowlist.
 5. Restart `npm run dev`. On first sign-in in live Supabase mode, Kith prompts you to create a **Vault Passphrase** and back up your one-time **Recovery Key**; all friend names, tags, pinned context, notes, dates, drafts, and avatar photos are encrypted client-side with `AES-256-GCM` before leaving the browser.
+
+### Client-Side E2EE Threat Model & Limitations
+
+Be upfront with anyone sharing your deployment about what browser-side encryption does and does not guarantee:
+
+- **What it protects against:** Database breaches, leaked Postgres backups, compromised Storage buckets, accidental inspection in the Supabase Table Editor / SQL Editor, and a database-only operator reading journal contents.
+- **Web frontend trust boundary:** Because Kith is a hosted web app, whoever controls the frontend deployment (for example, your Vercel project) could theoretically ship modified JavaScript to capture a passphrase or call `crypto.subtle.decrypt` in the browser. Users sharing a hosted instance still trust the deployer to serve unmodified open-source builds.
+- **Metadata still visible in Supabase:** Account email (`auth.users`), number of friends, number of notes per friend, row `created_at` / `updated_at` timestamps, approximate plaintext length (via ciphertext length), and whether a friend has an encrypted avatar (plus encrypted blob size in `storage.objects`).
 
 ---
 

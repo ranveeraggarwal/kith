@@ -107,5 +107,17 @@ describe('encrypted localStorage note drafts', () => {
     );
     clearAllNoteDrafts(storage);
     expect(await loadEncryptedNoteDraft('friend-1', null, dek, 'user-1', storage)).toBeNull();
+
+    // Stale async commit guard prevents writing back after discard/save clear.
+    await saveEncryptedNoteDraft(
+      'friend-1',
+      null,
+      { contentHtml: '<p>Stale in-flight draft</p>', noteDate: '2026-11-28', isMeetup: true },
+      dek,
+      'user-1',
+      storage,
+      () => false,
+    );
+    expect(storage.getItem(getDraftStorageKey('friend-1', null))).toBeNull();
   });
 });

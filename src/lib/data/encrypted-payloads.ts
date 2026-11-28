@@ -177,3 +177,29 @@ export async function decryptNoteRow(
     updatedAt: row.updated_at,
   };
 }
+
+/**
+ * Decrypts a batch of rows resiliently via `Promise.allSettled`: skips
+ * individual unreadable/corrupt rows so one bad row never breaks the entire
+ * list, while still throwing if every row in a non-empty list fails to decrypt.
+ */
+export async function decryptRowsResiliently<TRow, TResult>(
+  rows: readonly TRow[],
+  decryptRow: (row: TRow) => Promise<TResult>,
+  totalFailureMessage: string,
+): Promise<TResult[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+  const settled = await Promise.allSettled(rows.map((row) => decryptRow(row)));
+  const results: TResult[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') {
+      results.push(outcome.value);
+    }
+  }
+  if (results.length === 0) {
+    throw new Error(totalFailureMessage);
+  }
+  return results;
+}

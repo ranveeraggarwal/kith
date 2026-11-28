@@ -96,7 +96,10 @@ function persistOrClearActiveDraft(
   noteId: string | null,
   fields: NoteDraftFields,
   initialNote: Note | null,
+  writeGenerationRef: { current: number },
 ): void {
+  writeGenerationRef.current += 1;
+  const generation = writeGenerationRef.current;
   if (isPreviewMode) {
     persistOrClearDraft(friendId, noteId, fields, initialNote);
     return;
@@ -109,7 +112,15 @@ function persistOrClearActiveDraft(
   if (encryption === null) {
     return;
   }
-  void saveEncryptedNoteDraft(friendId, noteId, fields, encryption.dek, encryption.userId);
+  void saveEncryptedNoteDraft(
+    friendId,
+    noteId,
+    fields,
+    encryption.dek,
+    encryption.userId,
+    undefined,
+    () => writeGenerationRef.current === generation,
+  );
 }
 
 /**
@@ -154,6 +165,7 @@ export function useNoteDraft(
   const latestRef = useRef<NoteDraftFields>(initial.fields);
   const isDirtyRef = useRef<boolean>(false);
   const skipFlushRef = useRef<boolean>(false);
+  const writeGenerationRef = useRef<number>(0);
 
   useEffect(() => {
     if (isPreviewMode) {
@@ -191,7 +203,9 @@ export function useNoteDraft(
     }
     const timerId = window.setTimeout(() => {
       if (!skipFlushRef.current && isDirtyRef.current) {
-        persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
+        persistOrClearActiveDraft(
+          isPreviewMode, friendId, noteId, latestRef.current, initialNote, writeGenerationRef,
+        );
         isDirtyRef.current = false;
       }
     }, DRAFT_DEBOUNCE_MS);
@@ -203,7 +217,9 @@ export function useNoteDraft(
   useEffect(() => {
     return () => {
       if (!skipFlushRef.current && isDirtyRef.current) {
-        persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
+        persistOrClearActiveDraft(
+          isPreviewMode, friendId, noteId, latestRef.current, initialNote, writeGenerationRef,
+        );
         isDirtyRef.current = false;
       }
     };
@@ -221,6 +237,7 @@ export function useNoteDraft(
     latestRef.current = next;
     setFields(next);
     if (matchesInitialNote(next, initialNote)) {
+      writeGenerationRef.current += 1;
       clearNoteDraft(friendId, noteId);
       isDirtyRef.current = false;
       setIsDirty(false);
@@ -233,12 +250,15 @@ export function useNoteDraft(
 
   function flushIfDirty(): void {
     if (!skipFlushRef.current && isDirtyRef.current) {
-      persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
+      persistOrClearActiveDraft(
+        isPreviewMode, friendId, noteId, latestRef.current, initialNote, writeGenerationRef,
+      );
       isDirtyRef.current = false;
     }
   }
 
   function discardDraft(): void {
+    writeGenerationRef.current += 1;
     clearNoteDraft(friendId, noteId);
     const reset: NoteDraftFields = {
       contentHtml: initialNote?.contentHtml ?? '',
@@ -254,6 +274,7 @@ export function useNoteDraft(
   }
 
   function markSavedAndClear(): void {
+    writeGenerationRef.current += 1;
     skipFlushRef.current = true;
     isDirtyRef.current = false;
     setIsDirty(false);

@@ -47,6 +47,7 @@ export interface VaultRecord {
   recoverySalt: string;
   wrappedDekRecovery: string;
   keyVersion: number;
+  updatedAt?: string;
 }
 
 /** Result returned when initializing a brand-new user vault. */

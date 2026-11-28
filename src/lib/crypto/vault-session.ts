@@ -1,12 +1,14 @@
 /**
  * @fileoverview Client-side E2EE vault session manager coordinating Supabase
  * `user_vaults` records, in-memory DEK caching, IndexedDB device persistence,
- * and lock/sign-out cleanup callbacks.
+ * cross-tab BroadcastChannel locking, and sign-out cleanup.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { wipeBytes } from '@/lib/crypto/encoding';
+import { createVaultEventBroadcaster } from '@/lib/crypto/vault-broadcast';
+import type { VaultBroadcastMessage, VaultEventBroadcaster } from '@/lib/crypto/vault-broadcast';
 import {
   createInitialVault,
   rewrapVaultPassphrase,
@@ -18,7 +20,8 @@ import type { VaultRecord } from '@/lib/crypto/vault-crypto';
 import {
   fetchUserVaultRecord,
   insertUserVaultRecord,
-  updateUserVaultRecord,
+  updateVaultPassphraseColumns,
+  updateVaultRecoveryColumns,
 } from '@/lib/crypto/vault-db-client';
 import {
   clearAllPersistedDeks,
@@ -54,13 +57,21 @@ type VaultLockCleanup = () => void;
 export class VaultSessionManager {
   private snapshot: VaultSnapshot = { status: 'idle', userId: null, keyVersion: null };
   private activeDek: CryptoKey | null = null;
-  private cachedRecord: VaultRecord | null = null;
+  private setupKeyVersion: number | null = null;
+  private setupUserId: string | null = null;
   private readonly listeners = new Set<VaultListener>();
   private readonly lockCleanups = new Set<VaultLockCleanup>();
   private readonly getClient: () => SupabaseClient;
+  private readonly broadcaster: VaultEventBroadcaster | null;
 
-  constructor(clientFactory: () => SupabaseClient = createSupabaseBrowserClient) {
+  constructor(
+    clientFactory: () => SupabaseClient = createSupabaseBrowserClient,
+    enableCrossTabSync: boolean = true,
+  ) {
     this.getClient = clientFactory;
+    this.broadcaster = enableCrossTabSync
+      ? createVaultEventBroadcaster((message) => this.handleBroadcastMessage(message))
+      : null;
   }
 
   /** Subscribes to vault status changes (compatible with `useSyncExternalStore`). */
@@ -113,12 +124,10 @@ export class VaultSessionManager {
     }
     const record = await fetchUserVaultRecord(this.getClient(), userId);
     if (record === null) {
-      this.cachedRecord = null;
       this.activeDek = null;
       this.setSnapshot({ status: 'needs-setup', userId, keyVersion: null });
       return 'needs-setup';
     }
-    this.cachedRecord = record;
     const persistedDek = await loadPersistedDek(userId, record.keyVersion);
     if (persistedDek !== null) {
       this.activeDek = persistedDek;
@@ -138,124 +147,149 @@ export class VaultSessionManager {
   ): Promise<{ recoveryKey: string }> {
     const created = await createInitialVault(userId, passphrase);
     const outcome = await insertUserVaultRecord(this.getClient(), created.vault);
-    if (outcome === 'conflict') {
+    if (outcome.status === 'conflict') {
       await this.initializeForUser(userId);
       throw new Error(
         'A vault was already set up on another device. Please unlock with your existing passphrase.',
       );
     }
-    this.cachedRecord = created.vault;
     this.activeDek = created.dek;
+    this.setupUserId = userId;
+    this.setupKeyVersion = outcome.record.keyVersion;
     if (rememberDevice) {
-      await savePersistedDek(userId, created.vault.keyVersion, created.dek);
+      await savePersistedDek(userId, outcome.record.keyVersion, created.dek);
     }
     return { recoveryKey: created.recoveryKey };
   }
 
   /** Marks a freshly set up vault as unlocked after the user confirms saving their recovery key. */
   completeSetupUnlock(userId: string): void {
-    if (this.activeDek === null || this.cachedRecord === null || this.cachedRecord.userId !== userId) {
+    if (this.activeDek === null || this.setupUserId !== userId || this.setupKeyVersion === null) {
       throw new VaultLockedError();
     }
-    this.setSnapshot({ status: 'unlocked', userId, keyVersion: this.cachedRecord.keyVersion });
+    this.setSnapshot({ status: 'unlocked', userId, keyVersion: this.setupKeyVersion });
   }
 
-  /** Unlocks an existing vault using the user's passphrase. */
+  /** Always fetches the latest vault row and unlocks it using the user's passphrase. */
   async unlockWithPassphrase(
     userId: string,
     passphrase: string,
     rememberDevice: boolean,
   ): Promise<void> {
-    const record = await this.requireVaultRecord(userId);
+    const record = await this.fetchRequiredVaultRecord(userId);
     const unlocked = await unlockVaultWithPassphrase(record, passphrase);
     wipeBytes(unlocked.rawDekBytes);
     await this.activateUnlockedDek(userId, record.keyVersion, unlocked.dek, rememberDevice);
   }
 
-  /** Unwraps the vault with a Recovery Key, sets a new passphrase, and unlocks the device. */
+  /** Fetches the latest vault row, unwraps with Recovery Key, and updates only passphrase columns. */
   async recoverWithRecoveryKey(
     userId: string,
     recoveryKey: string,
     newPassphrase: string,
     rememberDevice: boolean,
   ): Promise<void> {
-    const record = await this.requireVaultRecord(userId);
+    const record = await this.fetchRequiredVaultRecord(userId);
     const unlocked = await unlockVaultWithRecoveryKey(record, recoveryKey);
     try {
       const updated = await rewrapVaultPassphrase(record, unlocked.rawDekBytes, newPassphrase);
-      await updateUserVaultRecord(this.getClient(), updated);
-      this.cachedRecord = updated;
-      await this.activateUnlockedDek(userId, updated.keyVersion, unlocked.dek, rememberDevice);
+      const saved = await updateVaultPassphraseColumns(this.getClient(), updated, record.updatedAt);
+      await this.activateUnlockedDek(userId, saved.keyVersion, unlocked.dek, rememberDevice);
     } finally {
       wipeBytes(unlocked.rawDekBytes);
     }
   }
 
-  /** Re-wraps the DEK under a new passphrase after verifying the current passphrase. */
+  /** Re-fetches the latest vault row, verifies current passphrase, and updates only passphrase columns. */
   async changePassphrase(
     userId: string,
     currentPassphrase: string,
     newPassphrase: string,
   ): Promise<void> {
-    const record = await this.requireVaultRecord(userId);
+    const record = await this.fetchRequiredVaultRecord(userId);
     const unlocked = await unlockVaultWithPassphrase(record, currentPassphrase);
     try {
       const updated = await rewrapVaultPassphrase(record, unlocked.rawDekBytes, newPassphrase);
-      await updateUserVaultRecord(this.getClient(), updated);
-      this.cachedRecord = updated;
+      await updateVaultPassphraseColumns(this.getClient(), updated, record.updatedAt);
     } finally {
       wipeBytes(unlocked.rawDekBytes);
     }
   }
 
-  /** Generates and persists a fresh Recovery Key after verifying the current passphrase. */
+  /** Re-fetches the latest vault row, verifies current passphrase, and updates only recovery columns. */
   async regenerateRecoveryKey(
     userId: string,
     currentPassphrase: string,
   ): Promise<{ recoveryKey: string }> {
-    const record = await this.requireVaultRecord(userId);
+    const record = await this.fetchRequiredVaultRecord(userId);
     const unlocked = await unlockVaultWithPassphrase(record, currentPassphrase);
     try {
       const { vault: updated, recoveryKey } = await rewrapVaultRecoveryKey(
         record,
         unlocked.rawDekBytes,
       );
-      await updateUserVaultRecord(this.getClient(), updated);
-      this.cachedRecord = updated;
+      await updateVaultRecoveryColumns(this.getClient(), updated, record.updatedAt);
       return { recoveryKey };
     } finally {
       wipeBytes(unlocked.rawDekBytes);
     }
   }
 
-  /** Locks the vault immediately, clearing keys, drafts, and decrypted blob caches. */
+  /**
+   * Locks the vault across all open tabs on this device, clearing keys and
+   * decrypted avatar caches while preserving encrypted note drafts.
+   */
   async lockVault(userId?: string): Promise<void> {
     const targetUserId = userId ?? this.snapshot.userId;
-    this.activeDek = null;
-    this.runLockCleanups();
-    clearAllNoteDrafts();
+    this.applyLocalLock(targetUserId);
     if (targetUserId !== null) {
       await deletePersistedDek(targetUserId);
-      this.setSnapshot({ status: 'locked', userId: targetUserId, keyVersion: this.snapshot.keyVersion });
-    } else {
-      this.setSnapshot({ status: 'idle', userId: null, keyVersion: null });
     }
+    this.broadcaster?.post({ type: 'locked', userId: targetUserId });
   }
 
-  /** Clears all in-memory and IndexedDB vault state on sign-out. */
+  /** Clears all in-memory keys, IndexedDB keys, encrypted drafts, and notifies other tabs. */
   async resetOnSignOut(): Promise<void> {
-    this.activeDek = null;
-    this.cachedRecord = null;
-    this.runLockCleanups();
+    this.applyLocalSignOut();
     clearAllNoteDrafts();
     await clearAllPersistedDeks();
-    this.setSnapshot({ status: 'idle', userId: null, keyVersion: null });
+    this.broadcaster?.post({ type: 'signed-out' });
   }
 
   /** Directly activates a known DEK for unit tests without touching Supabase or IndexedDB. */
   setUnlockedForTesting(userId: string, dek: CryptoKey, keyVersion: number = 1): void {
     this.activeDek = dek;
     this.setSnapshot({ status: 'unlocked', userId, keyVersion });
+  }
+
+  private handleBroadcastMessage(message: VaultBroadcastMessage): void {
+    if (message.type === 'signed-out') {
+      this.applyLocalSignOut();
+      return;
+    }
+    if (message.userId === null || this.snapshot.userId === message.userId) {
+      this.applyLocalLock(this.snapshot.userId);
+    }
+  }
+
+  private applyLocalLock(targetUserId: string | null): void {
+    this.activeDek = null;
+    this.setupUserId = null;
+    this.setupKeyVersion = null;
+    this.runLockCleanups();
+    if (targetUserId !== null) {
+      this.setSnapshot({ status: 'locked', userId: targetUserId, keyVersion: this.snapshot.keyVersion });
+    } else {
+      this.setSnapshot({ status: 'idle', userId: null, keyVersion: null });
+    }
+  }
+
+  private applyLocalSignOut(): void {
+    this.activeDek = null;
+    this.setupUserId = null;
+    this.setupKeyVersion = null;
+    this.runLockCleanups();
+    this.setSnapshot({ status: 'idle', userId: null, keyVersion: null });
   }
 
   private async activateUnlockedDek(
@@ -273,16 +307,12 @@ export class VaultSessionManager {
     this.setSnapshot({ status: 'unlocked', userId, keyVersion });
   }
 
-  private async requireVaultRecord(userId: string): Promise<VaultRecord> {
-    if (this.cachedRecord !== null && this.cachedRecord.userId === userId) {
-      return this.cachedRecord;
-    }
+  private async fetchRequiredVaultRecord(userId: string): Promise<VaultRecord> {
     const fetched = await fetchUserVaultRecord(this.getClient(), userId);
     if (fetched === null) {
       this.setSnapshot({ status: 'needs-setup', userId, keyVersion: null });
       throw new Error('No vault found for this account. Please create a vault first.');
     }
-    this.cachedRecord = fetched;
     return fetched;
   }
 

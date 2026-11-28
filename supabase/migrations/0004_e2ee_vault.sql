@@ -1,4 +1,18 @@
--- Kith client-side E2EE vault schema:
+-- Kith client-side E2EE vault schema (CLEAN-SLATE MIGRATION):
+--
+-- WARNING — DESTRUCTIVE ON EXISTING PLAINTEXT DATABASES:
+--   When run on a database that still has the legacy plaintext `friends.first_name`
+--   column, this migration TRUNCATES `public.notes` and `public.friends` before
+--   dropping all plaintext columns. Back up or export any existing data first!
+--
+-- WARNING — PRE-EXISTING PLAINTEXT AVATARS IN STORAGE:
+--   SQL migrations cannot safely delete files from Supabase Storage's underlying
+--   object store (`storage.objects` is protected against direct SQL DELETE).
+--   If your project already contains unencrypted avatar photos in the `avatars`
+--   bucket, empty the `avatars` bucket via Supabase Dashboard -> Storage ->
+--   `avatars` -> Empty bucket (or the Storage API) after running this migration.
+--
+-- What this migration does:
 -- 1. Adds `public.user_vaults` for envelope-encrypted DEK wrapping (passphrase + recovery key).
 -- 2. Replaces plaintext friend and note columns with opaque AES-256-GCM `encrypted_payload` columns.
 -- 3. Restricts the private `avatars` Storage bucket to encrypted binary blobs (`application/octet-stream`).

@@ -15,7 +15,8 @@ import {
 } from '@/lib/data/encrypted-avatar-storage';
 import type { EncryptedAvatarMeta } from '@/lib/data/encrypted-avatar-storage';
 import {
-  decryptFriendRow, decryptNoteRow, encryptFriendPayload, encryptNotePayload,
+  decryptFriendRow, decryptNoteRow, decryptRowsResiliently,
+  encryptFriendPayload, encryptNotePayload,
 } from '@/lib/data/encrypted-payloads';
 import type {
   DecryptedFriendRecord, EncryptedFriendPayload, EncryptedFriendRow,
@@ -158,7 +159,10 @@ export class SupabaseRepository implements KithRepository {
     if (rows.length === 0) {
       return [];
     }
-    const decrypted = await Promise.all(rows.map((row) => decryptFriendRow(dek, row)));
+    const decrypted = await decryptRowsResiliently(
+      rows, (row) => decryptFriendRow(dek, row),
+      'Could not decrypt your friends list. Try locking and unlocking your journal.',
+    );
     return hydrateEncryptedFriendAvatars(this.getClient(), dek, decrypted, this.avatarCache);
   }
 
@@ -169,7 +173,10 @@ export class SupabaseRepository implements KithRepository {
       .from('notes').select(NOTE_COLS).order('created_at', { ascending: false })
       .overrideTypes<EncryptedNoteRow[], { merge: false }>();
     requireOk(error);
-    const decrypted = await Promise.all((data ?? []).map((row) => decryptNoteRow(dek, row)));
+    const decrypted = await decryptRowsResiliently(
+      data ?? [], (row) => decryptNoteRow(dek, row),
+      'Could not decrypt your notes. Try locking and unlocking your journal.',
+    );
     return sortNotesChronologically(decrypted, 'desc');
   }
 
@@ -196,7 +203,10 @@ export class SupabaseRepository implements KithRepository {
       return [];
     }
     requireOk(error);
-    const decrypted = await Promise.all((data ?? []).map((row) => decryptNoteRow(dek, row)));
+    const decrypted = await decryptRowsResiliently(
+      data ?? [], (row) => decryptNoteRow(dek, row),
+      'Could not decrypt notes for this friend. Try locking and unlocking your journal.',
+    );
     return sortNotesChronologically(decrypted, 'desc');
   }
 

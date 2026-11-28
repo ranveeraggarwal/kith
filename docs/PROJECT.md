@@ -10,11 +10,16 @@ All code implementing this specification **must** follow [docs/AGENTS.md](./AGEN
 
 ### 1.1 Core User Flows
 
-1. **Authentication (`/login` & `/auth/callback`)**:
+1. **Authentication (`/login` & `/auth/callback`) & Client-Side E2EE Vault**:
    - Users sign in via **Supabase Magic Email Link** (`supabase.auth.signInWithOtp`).
-   - Clicking the emailed link hits `/auth/callback`, exchanges the one-time PKCE `code` for an HTTP-only cookie session, and redirects to `/`.
+   - Clicking the emailed link hits `/auth/callback`, exchanges the one-time PKCE `code` for an HTTP-only cookie session, and redirects to `/` (or a validated `?next=` path).
    - Unauthenticated requests to `/` or `/friends/[id]` redirect to `/login`.
-   - **Local Preview Mode**: When `NEXT_PUBLIC_SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_ANON_KEY` is unset, submitting an email on `/login` displays the confirmation card along with an interactive **Open Simulated Magic Link** button (`id="demo-magic-link-button"`) that creates a local session in `localStorage` and navigates to `/`.
+   - **Client-Side E2EE Vault (Live Supabase Mode)**: After sign-in, authenticated routes (`/` and `/friends/[id]`) gate data loading behind a client-side `AES-256-GCM` envelope encryption vault (`public.user_vaults`):
+     - **First-time Setup**: User chooses a Vault Passphrase (`>= 10` chars) that wraps a random 256-bit DEK via `PBKDF2-SHA256` (`600,000` iterations) and saves a one-time 160-bit Crockford Base32 **Recovery Key** (copy or `.txt` download).
+     - **Multi-device Unlock & Recovery**: New devices fetch `user_vaults`, unwrap the same DEK using the Vault Passphrase (or reset the passphrase via Recovery Key), and optionally persist a non-extractable `CryptoKey` in IndexedDB (`Stay unlocked on this device`).
+     - **Lock & Vault Security**: Unlocked headers expose **Vault security** (Change Passphrase / Regenerate Recovery Key using targeted optimistic-concurrency updates) and **Lock journal** (cross-tab `BroadcastChannel` lock that wipes in-memory/IndexedDB keys and revokes avatar `blob:` URLs while preserving encrypted local drafts).
+     - **Threat Model**: Protects journal contents against DB leaks, backups, Storage leaks, and DB-only operators; does not defend against a malicious frontend deployer serving modified JS, and leaves structural metadata (email, row counts, timestamps, approximate ciphertext sizes, and avatar presence) visible in Supabase.
+   - **Local Preview Mode**: When `NEXT_PUBLIC_SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_ANON_KEY` is unset, submitting an email on `/login` displays the confirmation card along with an interactive **Open Simulated Magic Link** button (`id="demo-magic-link-button"`) that creates a local session in `localStorage` and navigates to `/` (auto-unlocked without the vault gate).
 
 2. **Home Screen Friend Directory (`/`)**:
    - Displays a scannable list of friends. Each row shows:
@@ -55,7 +60,7 @@ All code implementing this specification **must** follow [docs/AGENTS.md](./AGEN
      - **Date** input (`id="note-date-input"`, `<input type="date">`, defaulting to local today `YYYY-MM-DD`).
      - **Counts as meetup** toggle (`id="note-is-meetup-toggle"`, defaulting to `true`).
    - **Local Draft Auto-Save**:
-     - Debounces edits (`300ms`) into `localStorage` under `kith:draft:${friendId}:${noteId ?? 'new'}`.
+     - Debounces edits (`300ms`) into `localStorage` under `kith:draft:${friendId}:${noteId ?? 'new'}` (encrypted with the vault DEK in live Supabase mode).
      - If a non-empty draft exists when opening the modal, restores it automatically and shows a subtle `Draft restored` status label with a **Discard draft** option.
      - Clicking **Save** (`id="note-save-button"`) sanitizes the HTML, persists the note, clears the draft key, closes the modal, and immediately refreshes the timeline and `# days ago` metric.
 
@@ -71,7 +76,11 @@ Include these exact HTML `id` attributes so automated tests and QA scripts can l
 | `/login` | Send Magic Link submit button | `login-submit-button` |
 | `/login` (Preview Mode) | Simulated Magic Link sign-in button | `demo-magic-link-button` |
 | Header | Theme switcher button | `theme-toggle-button` |
+| Header (Live E2EE) | Vault security & Lock journal buttons | `vault-security-button`, `lock-vault-button` |
 | Header | Sign out button | `sign-out-button` |
+| `VaultSetupScreen` | Passphrase inputs, submit, recovery display & continue | `vault-setup-passphrase-input`, `vault-setup-confirm-input`, `vault-setup-submit-button`, `vault-recovery-key-display`, `vault-recovery-saved-checkbox`, `vault-setup-continue-button` |
+| `VaultUnlockScreen` | Passphrase input, unlock button, recovery toggle & submit | `vault-passphrase-input`, `vault-unlock-button`, `vault-switch-recovery-button`, `vault-recovery-key-input`, `vault-recover-submit-button` |
+| `VaultSecurityModal` | Tabs & submit buttons | `vault-tab-passphrase`, `vault-tab-recovery`, `vault-change-passphrase-submit`, `vault-regenerate-recovery-submit` |
 | `/` (Home) | Add Friend button | `add-friend-button` |
 | `/` (Home) | Search input | `friend-search-input` |
 | `/` (Home) | Sort buttons | `sort-recent-button`, `sort-oldest-button`, `sort-notes-button` |
@@ -264,6 +273,7 @@ create policy "Users can delete avatars in their own folder"
 Follow-up migrations in `supabase/migrations/` (run in order after `0001_init.sql`):
 - **`0002_private_avatars.sql`**: Ensures `storage.buckets.public = false` for the `avatars` bucket and establishes the owner-scoped `SELECT` policy (`"Users can read avatars in their own folder"`) required to mint short-lived signed URLs for friend photos.
 - **`0003_length_limits.sql`**: Adds idempotent upper-length `CHECK` constraints mirrored in `src/lib/validation.ts` (`friends.first_name <= 100`, `friends.last_name_or_tag <= 100`, `friends.pinned_context <= 5000`, `notes.content_html <= 100000`, `notes.content_text <= 100000`).
+- **`0004_e2ee_vault.sql`** *(clean-slate E2EE migration)*: Creates `public.user_vaults` (RLS `auth.uid() = user_id`), truncates pre-existing plaintext rows when the legacy `friends.first_name` column still exists, replaces plaintext columns on `public.friends` and `public.notes` with opaque `encrypted_payload` + `key_version` columns, and restricts the private `avatars` bucket to `application/octet-stream` encrypted blobs. On existing deployments with prior data, back up/export first and empty pre-existing plaintext files in **Supabase Dashboard → Storage → `avatars` → Empty bucket**.
 
 ---
 
