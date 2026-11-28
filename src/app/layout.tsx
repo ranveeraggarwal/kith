@@ -8,6 +8,8 @@ import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
+import { PwaInstallToast } from '@/components/pwa-install-toast';
+
 import './globals.css';
 import './primitives.css';
 
@@ -96,7 +98,10 @@ export default async function RootLayout({
       </head>
       <body>
         <div className="paper-grain" aria-hidden="true" />
-        <div className="app-root">{children}</div>
+        <div className="app-root">
+          {children}
+          <PwaInstallToast />
+        </div>
       </body>
     </html>
   );
