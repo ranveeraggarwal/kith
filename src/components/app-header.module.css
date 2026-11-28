@@ -137,3 +137,25 @@
   color: var(--ink-primary);
   font-weight: 600;
 }
+
+.previewBannerWarning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--danger-bg);
+  border: 1px solid color-mix(in srgb, var(--danger-ink) 35%, transparent);
+  color: var(--danger-ink);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.previewBannerWarning .previewIcon {
+  margin-top: 2px;
+}
+
+.previewBannerWarning strong {
+  color: var(--danger-ink);
+  font-weight: 700;
+}

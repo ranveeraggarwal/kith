@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import type { NoteEditorSubmitPayload } from '@/components/note-editor-modal';
 import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
 import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
+import { buildLoginPathWithNext } from '@/lib/supabase/redirect';
 import type { Friend, Note, SessionUser, UpsertFriendInput } from '@/lib/types';
 
 /** Target entity currently pending confirmation in the delete dialog. */
@@ -72,7 +73,8 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
           return;
         }
         if (currentUser === null) {
-          router.replace('/login');
+          const requestedPath = `${window.location.pathname}${window.location.search}`;
+          router.replace(buildLoginPathWithNext(requestedPath, window.location.origin));
           return;
         }
         setUser(currentUser);

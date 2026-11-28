@@ -35,15 +35,15 @@ For the full product architecture, database schema, TypeScript contracts, and im
 | **Styling** | Vanilla CSS (`globals.css` custom properties) | Full control over the *Warm Tactile Journal* Light/Dark palette and typography without utility-class clutter. |
 | **Typography** | `Newsreader` (serif) + `Plus Jakarta Sans` (sans) | Loaded via `next/font/google` with zero layout shift. |
 | **Rich Text** | TipTap (`@tiptap/react` + StarterKit + Underline) | Reliable mobile selection and formatting toolbar across iOS Safari and Android Chrome. |
-| **Backend & Auth** | Supabase (`@supabase/supabase-js`, `@supabase/ssr`) | Managed Magic Link Auth, PostgreSQL with Row-Level Security (`auth.uid() = user_id`), and `avatars` Storage bucket. |
-| **Testing** | Vitest | Fast unit testing for calendar-day math, sorting, search, draft recovery, and HTML sanitization. |
+| **Backend & Auth** | Supabase (`@supabase/supabase-js`, `@supabase/ssr`) | Managed Magic Link Auth, PostgreSQL with Row-Level Security (`auth.uid() = user_id`), and a private `avatars` Storage bucket served via short-lived signed URLs. |
+| **Testing** | Vitest + Playwright | Fast unit tests for domain logic, security headers, proxy/auth routes, and repositories, plus Playwright E2E browser verification. |
 
 ---
 
 ## Repository Layout
 
 ```text
-curly-fiesta/
+kith/
 ├── AGENTS.md                        # Root pointer for coding agents & /teamwork
 ├── README.md                        # Root repository overview
 ├── docs/
@@ -52,9 +52,11 @@ curly-fiesta/
 │   └── AGENTS.md                    # Google Style Guide & /teamwork engineering rules
 ├── supabase/
 │   └── migrations/
-│       └── 0001_init.sql            # Postgres tables, indexes, RLS, and avatars bucket
+│       ├── 0001_init.sql            # Postgres tables, indexes, RLS, and private avatars bucket
+│       ├── 0002_private_avatars.sql # Private avatars bucket & owner-scoped SELECT policy
+│       └── 0003_length_limits.sql   # Upper length CHECK constraints on friend & note fields
 ├── src/
-│   ├── middleware.ts                # Supabase session cookie refresh & route guard
+│   ├── proxy.ts                     # Nonce CSP, prod config guard, session refresh & route guard
 │   ├── app/
 │   │   ├── globals.css              # Warm Tactile Journal CSS tokens & component styles
 │   │   ├── icon.svg                 # Kith app icon
@@ -77,11 +79,18 @@ curly-fiesta/
 │       ├── friends-logic.ts         # Pure stats computation, sorting, and search
 │       ├── drafts.ts                # Debounced localStorage note draft manager
 │       ├── avatar-image.ts          # Client-side canvas image resize & initials palette
-│       ├── supabase/                # Browser & server Supabase SSR clients
-│       ├── data/                    # KithRepository interface + Supabase & Demo adapters
+│       ├── security-headers.ts      # Static security headers & per-request nonce CSP builder
+│       ├── validation.ts            # Shared field length limits mirroring DB CHECK constraints
+│       ├── supabase/                # Browser/server SSR clients, config guards & redirect checks
+│       ├── data/                    # KithRepository interface, avatar signed URLs, Supabase & Demo adapters
 │       └── __tests__/               # Vitest unit test suite
+├── .github/
+│   └── workflows/
+│       └── ci.yml                   # GitHub Actions audit, unit, lint, typecheck, build & E2E CI
+├── e2e/                             # Playwright opaque-box E2E tests (mobile & desktop)
 ├── .env.example                     # Required environment variable template
 ├── package.json
+├── playwright.config.ts             # Playwright browser verification configuration
 ├── tsconfig.json
 └── vitest.config.ts
 ```
@@ -111,8 +120,11 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith starts in 
    cp .env.example .env.local
    ```
 2. Fill in `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from **Supabase Dashboard → Project Settings → API**.
-3. Open **Supabase Dashboard → SQL Editor**, paste the contents of `supabase/migrations/0001_init.sql`, and click **Run**.
-4. Under **Supabase Dashboard → Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` to **Redirect URLs**.
+3. Open **Supabase Dashboard → SQL Editor** and run the migrations in order:
+   - `supabase/migrations/0001_init.sql`
+   - `supabase/migrations/0002_private_avatars.sql`
+   - `supabase/migrations/0003_length_limits.sql`
+4. Under **Supabase Dashboard → Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/callback**` to **Redirect URLs** so deep-link `?next=` query parameters match your allowlist.
 5. Restart `npm run dev`.
 
 ---
@@ -126,19 +138,22 @@ npm test                  # Run Vitest unit tests
 npm run lint              # Run ESLint checks
 npx tsc --noEmit          # Run strict TypeScript compiler checks
 npm run build             # Verify production Next.js build for Vercel
+npm audit --omit=dev      # Verify zero production dependency advisories
+npm run test:e2e          # Run Playwright end-to-end browser verification
 ```
 
 ---
 
 ## Deploying to Vercel
 
-1. Push the repository to GitHub (`ranveeraggarwal/curly-fiesta`) and import it into [Vercel](https://vercel.com/new).
+1. Push the repository to GitHub (`ranveeraggarwal/kith`) and import it into [Vercel](https://vercel.com/new).
 2. In **Vercel Project Settings → Environment Variables**, set:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    *(Alternatively, connect the official Vercel–Supabase integration to populate these automatically.)*
+   - **Production safety guard**: Vercel production deploys (`VERCEL_ENV=production`) fail fast at build time and return HTTP `503` at runtime if Supabase credentials are missing or invalid. To intentionally deploy a browser-only demo on Vercel production, set `NEXT_PUBLIC_KITH_ALLOW_PREVIEW=1`.
 3. Deploy the project to obtain your production URL (for example, `https://kith-notes.vercel.app`).
 4. In **Supabase Dashboard → Authentication → URL Configuration**:
    - Set **Site URL** to `https://<your-vercel-domain>`.
-   - Add `https://<your-vercel-domain>/auth/callback` (and optional preview wildcard `https://*-<your-vercel-team>.vercel.app/auth/callback`) under **Redirect URLs**.
+   - Add `https://<your-vercel-domain>/auth/callback` and `https://<your-vercel-domain>/auth/callback**` (plus optional preview wildcards `https://*-<your-vercel-team>.vercel.app/auth/callback**`) under **Redirect URLs** so `?next=` deep links survive Magic Link sign-in.
 5. On iOS Safari (**Share → Add to Home Screen**) or Android Chrome (**Install App**), install Kith to your phone's home screen for full-screen standalone access.

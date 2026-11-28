@@ -10,8 +10,11 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
+import { PreviewModeBanner } from '@/components/preview-mode-banner';
 import { getRepository } from '@/lib/data/get-repository';
 import { isValidEmailAddress } from '@/lib/data/repo-helpers';
+import { isPartialSupabaseConfig, isUnconfiguredProductionPreview } from '@/lib/supabase/config';
+import { resolveSafeNextPath, stripAuthErrorParam } from '@/lib/supabase/redirect';
 
 import { ConfirmationCard } from './confirmation-card';
 import styles from './login.module.css';
@@ -25,13 +28,25 @@ function getErrorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message.trim().length > 0 ? err.message : fallback;
 }
 
+function getSafeNextFromLocation(): string {
+  if (typeof window === 'undefined') {
+    return '/';
+  }
+  const rawNext = new URLSearchParams(window.location.search).get('next');
+  return resolveSafeNextPath(rawNext, window.location.origin);
+}
+
 function clearAuthCallbackQuery(): void {
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('error')) {
-    window.history.replaceState(window.history.state, '', '/login');
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const cleanedUrl = stripAuthErrorParam(window.location.href);
+  if (cleanedUrl !== null) {
+    window.history.replaceState(window.history.state, '', cleanedUrl);
   }
 }
 
-/** Renders the Kith Magic Link sign-in screen and redirects signed-in users to `/`. */
+/** Renders the Kith Magic Link sign-in screen and preserves safe post-login redirects. */
 export default function LoginPage(): ReactNode {
   const router = useRouter();
   const repo = getRepository();
@@ -47,21 +62,23 @@ export default function LoginPage(): ReactNode {
 
   useEffect(() => {
     let active = true;
-    if (new URLSearchParams(window.location.search).get('error') === 'auth_callback_failed') {
-      setErrorMessage(AUTH_CALLBACK_ERROR);
-    }
 
     async function checkExistingSession(): Promise<void> {
+      const hasAuthCallbackError =
+        new URLSearchParams(window.location.search).get('error') === 'auth_callback_failed';
       try {
         const user = await repo.getCurrentUser();
         if (active && user !== null) {
-          router.replace('/');
+          router.replace(getSafeNextFromLocation());
           return;
         }
       } catch {
         // Ignore transient lookup errors and allow manual sign-in.
       }
       if (active) {
+        if (hasAuthCallbackError) {
+          setErrorMessage(AUTH_CALLBACK_ERROR);
+        }
         setCheckingSession(false);
       }
     }
@@ -98,7 +115,11 @@ export default function LoginPage(): ReactNode {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const result = await repo.requestMagicLink(trimmed, window.location.origin);
+      const result = await repo.requestMagicLink(
+        trimmed,
+        window.location.origin,
+        getSafeNextFromLocation(),
+      );
       setSentEmail(result.email);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'Could not send a magic link. Please try again.'));
@@ -116,7 +137,7 @@ export default function LoginPage(): ReactNode {
     setCompletingPreview(true);
     try {
       await repo.completePreviewSignIn(sentEmail);
-      router.replace('/');
+      router.replace(getSafeNextFromLocation());
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'Could not complete preview sign-in.'));
       setCompletingPreview(false);
@@ -138,6 +159,9 @@ export default function LoginPage(): ReactNode {
       </main>
     );
   }
+
+  const showPreviewWarning =
+    isPartialSupabaseConfig() || isUnconfiguredProductionPreview();
 
   return (
     <main className={styles.page}>
@@ -208,7 +232,9 @@ export default function LoginPage(): ReactNode {
           />
         )}
 
-        {repo.isPreviewMode && (
+        {repo.isPreviewMode && showPreviewWarning && <PreviewModeBanner />}
+
+        {repo.isPreviewMode && !showPreviewWarning && (
           <aside className={styles.previewNotice} aria-label="Local Preview Mode">
             <span className={styles.previewBadge}>Local Preview Mode</span>
             <span>

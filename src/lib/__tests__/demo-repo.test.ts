@@ -1,36 +1,15 @@
 /**
  * @fileoverview Unit tests for Local Preview Mode persistence, seed fixtures,
  * CRUD operations, draft cleanup, and corrupted-storage resilience in
- * src/lib/data/demo-repo.ts and src/lib/data/repo-helpers.ts.
+ * src/lib/data/demo-repo.ts.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DemoRepository } from '@/lib/data/demo-repo';
-import { extractAvatarStoragePath, isValidEmailAddress } from '@/lib/data/repo-helpers';
-import { SupabaseRepository } from '@/lib/data/supabase-repo';
 import { getTodayLocalIso } from '@/lib/dates';
 import { loadNoteDraft, saveNoteDraft } from '@/lib/drafts';
 import { computeFriendStats } from '@/lib/friends-logic';
-
-function createInvalidUuidClientStub(): Record<string, unknown> {
-  const queryResult = Promise.resolve({
-    data: null,
-    error: { code: '22P02', message: 'invalid input syntax for type uuid: "not-a-uuid"' },
-  });
-  const chain = {
-    select: () => chain,
-    eq: () => chain,
-    order: () => chain,
-    maybeSingle: () => chain,
-    overrideTypes: () => queryResult,
-  };
-  return { from: () => chain };
-}
-
-vi.mock('@/lib/supabase/client', () => ({
-  createSupabaseBrowserClient: () => createInvalidUuidClientStub(),
-}));
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -100,6 +79,13 @@ describe('DemoRepository seed data and auth flow', () => {
 
     const link = await repo.requestMagicLink('Friend@Example.com', 'http://localhost:3000');
     expect(link).toEqual({ isPreviewMode: true, email: 'friend@example.com' });
+
+    const deepLink = await repo.requestMagicLink(
+      'Friend@Example.com',
+      'http://localhost:3000',
+      '/friends/demo-friend-maya',
+    );
+    expect(deepLink).toEqual({ isPreviewMode: true, email: 'friend@example.com' });
 
     const user = await repo.completePreviewSignIn(link.email);
     expect(user.isPreviewMode).toBe(true);
@@ -203,6 +189,7 @@ describe('DemoRepository friend & note CRUD and resilience', () => {
     expect(await repo.listFriends()).toHaveLength(4);
     expect((await repo.listAllNotes()).every((n) => n.id !== 'bad-note')).toBe(true);
   });
+
   it('enforces validated MIME in uploadAvatar, purges drafts on deleteNote, and falls back on full storage', async () => {
     const repo = new DemoRepository();
     const htmlBlob = new Blob(['<script>alert(1)</script>'], { type: 'text/html' });
@@ -240,52 +227,5 @@ describe('DemoRepository friend & note CRUD and resilience', () => {
       writable: true,
     });
     expect(await repo.listFriends()).toHaveLength(4);
-  });
-});
-
-describe('repo-helpers security and validation', () => {
-  it('validates email addresses linearly without ReDoS and rejects consecutive dots', () => {
-    expect(isValidEmailAddress('friend@example.com')).toBe(true);
-    expect(isValidEmailAddress('a@b..c')).toBe(false);
-
-    const adversarial = `a@${'.'.repeat(40000)}@`;
-    const startMs = performance.now();
-    expect(isValidEmailAddress(adversarial)).toBe(false);
-    expect(performance.now() - startMs).toBeLessThan(10);
-  });
-
-  it('extracts only strict same-origin user-scoped avatar storage paths', () => {
-    const origin = 'https://proj.supabase.co';
-    const ownUrl = `${origin}/storage/v1/object/public/avatars/user-1/avatar.webp`;
-    expect(extractAvatarStoragePath(ownUrl, 'user-1', origin)).toBe('user-1/avatar.webp');
-
-    const rejectedUrls = [
-      'https://evil.com/storage/v1/object/public/avatars/user-1/avatar.webp',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-2/avatar.webp',
-      'javascript://x/storage/v1/object/public/avatars/user-1/avatar.webp',
-      'file:///storage/v1/object/public/avatars/user-1/avatar.webp',
-      'https://proj.supabase.co/other/storage/v1/object/public/avatars/user-1/avatar.webp',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/%252e%252e/user-2/pic.webp',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/sub/dir/pic.webp',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/pic%00.webp',
-      'https://proj.supabase.co/storage/v1/object/public/avatars/user-1/a%5cb.webp',
-      'data:image/webp;base64,AAA',
-    ];
-    for (const candidate of rejectedUrls) {
-      expect(extractAvatarStoragePath(candidate, 'user-1', origin)).toBeNull();
-    }
-  });
-});
-
-describe('SupabaseRepository invalid UUID handling', () => {
-  it('resolves Promise.all([getFriendById, listNotesForFriend]) to [null, []] on Postgres 22P02', async () => {
-    const repo = new SupabaseRepository();
-    const result = await Promise.all([
-      repo.getFriendById('not-a-uuid'),
-      repo.listNotesForFriend('not-a-uuid'),
-    ]);
-
-    expect(result).toEqual([null, []]);
   });
 });

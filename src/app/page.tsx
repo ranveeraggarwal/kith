@@ -8,7 +8,7 @@
 import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { AppHeader } from '@/components/app-header';
 import { DirectoryStateCard } from '@/components/directory-state-card';
@@ -21,15 +21,16 @@ import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
 import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
+import { buildLoginPathWithNext } from '@/lib/supabase/redirect';
 import type { Friend, Note, SessionUser, SortMode, UpsertFriendInput } from '@/lib/types';
 
 import styles from './home.module.css';
 
+const subscribeNoop = (): (() => void) => () => {};
+const getServerSortMode = (): SortMode => 'recent';
+
 function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return fallback;
+  return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
 /** Renders Kith's authenticated Home Screen friend directory. */
@@ -41,7 +42,9 @@ export default function HomePage(): ReactElement {
   const [friends, setFriends] = useState<Friend[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortMode, setSortMode] = useState<SortMode>('recent');
+  const storedSortMode = useSyncExternalStore(subscribeNoop, readStoredSortMode, getServerSortMode);
+  const [selectedSortMode, setSelectedSortMode] = useState<SortMode | null>(null);
+  const sortMode: SortMode = selectedSortMode ?? storedSortMode;
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -51,7 +54,6 @@ export default function HomePage(): ReactElement {
 
   useEffect(() => {
     let active = true;
-    setSortMode(readStoredSortMode());
 
     async function loadDirectory(): Promise<void> {
       setIsLoading(true);
@@ -62,7 +64,8 @@ export default function HomePage(): ReactElement {
           return;
         }
         if (currentUser === null) {
-          router.replace('/login');
+          const requestedPath = `${window.location.pathname}${window.location.search}`;
+          router.replace(buildLoginPathWithNext(requestedPath, window.location.origin));
           return;
         }
         setUser(currentUser);
@@ -107,7 +110,7 @@ export default function HomePage(): ReactElement {
   }
 
   function handleSelectSort(mode: SortMode): void {
-    setSortMode(mode);
+    setSelectedSortMode(mode);
     persistSortMode(mode);
   }
 

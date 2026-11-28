@@ -47,18 +47,32 @@ export function getFriendSubmitLabel(isSaving: boolean, isEditMode: boolean): st
   return isEditMode ? 'Save changes' : 'Add friend';
 }
 
-/** Builds a normalized UpsertFriendInput payload from the form draft state. */
+/**
+ * Builds a normalized UpsertFriendInput payload from the form draft state.
+ * Omits `avatarUrl` on edits when no photo was uploaded or changed so existing
+ * server-side avatar paths are preserved even after transient signing errors.
+ */
 export function buildUpsertFriendInput(
   draft: FriendFormDraftState,
   resolvedAvatarUrl: string | null,
+  initialFriend: Friend | null = null,
 ): UpsertFriendInput {
   const trimmedTag = draft.lastNameOrTag.trim();
-  return {
+  const payload: UpsertFriendInput = {
     firstName: draft.firstName.trim(),
     lastNameOrTag: trimmedTag.length > 0 ? trimmedTag : null,
-    avatarUrl: resolvedAvatarUrl,
     pinnedContext: draft.pinnedContext.trim(),
   };
+
+  const isUnchangedEditAvatar =
+    initialFriend !== null &&
+    draft.stagedAvatar === null &&
+    resolvedAvatarUrl === initialFriend.avatarUrl;
+  if (!isUnchangedEditAvatar) {
+    payload.avatarUrl = resolvedAvatarUrl;
+  }
+
+  return payload;
 }
 
 /** Reports whether the current form fields differ from the initial friend. */

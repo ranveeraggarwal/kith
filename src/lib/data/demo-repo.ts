@@ -10,7 +10,7 @@ import {
 } from '@/lib/data/demo-seed';
 import {
   assertAllowedAvatarUpload, assertNonEmptyNoteContent, assertValidNoteDate,
-  generateId, normalizeTag, normalizeValidEmail,
+  generateId, normalizeValidEmail,
 } from '@/lib/data/repo-helpers';
 import type { KithRepository, MagicLinkResult } from '@/lib/data/repository';
 import { getTodayLocalIso } from '@/lib/dates';
@@ -18,6 +18,9 @@ import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
 import { sortNotesChronologically } from '@/lib/friends-logic';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Friend, Note, SessionUser, UpsertFriendInput, UpsertNoteInput } from '@/lib/types';
+import {
+  assertValidNoteLengths, validateFirstName, validateLastNameOrTag, validatePinnedContext,
+} from '@/lib/validation';
 
 const SESSION_KEY = 'kith:demo:session';
 const FRIENDS_KEY = 'kith:demo:friends';
@@ -60,8 +63,9 @@ export class DemoRepository implements KithRepository {
   }
 
   /** Simulates sending a Magic Link email in Local Preview Mode. */
-  async requestMagicLink(email: string, _redirectOrigin: string): Promise<MagicLinkResult> {
+  async requestMagicLink(email: string, _redirectOrigin: string, _nextPath?: string): Promise<MagicLinkResult> {
     void _redirectOrigin;
+    void _nextPath;
     return { isPreviewMode: true, email: normalizeValidEmail(email) };
   }
 
@@ -110,10 +114,9 @@ export class DemoRepository implements KithRepository {
 
   /** Creates and persists a new friend in `localStorage`. */
   async createFriend(input: UpsertFriendInput): Promise<Friend> {
-    const firstName = input.firstName.trim();
-    if (firstName.length === 0) {
-      throw new Error('First name is required.');
-    }
+    const firstName = validateFirstName(input.firstName);
+    const lastNameOrTag = validateLastNameOrTag(input.lastNameOrTag);
+    const pinnedContext = validatePinnedContext(input.pinnedContext);
     const { friends } = this.ensureSeeded();
     const user = await this.getCurrentUser();
     const nowIso = new Date().toISOString();
@@ -121,9 +124,9 @@ export class DemoRepository implements KithRepository {
       id: generateId(),
       userId: user?.id ?? DEMO_USER_ID,
       firstName,
-      lastNameOrTag: normalizeTag(input.lastNameOrTag),
+      lastNameOrTag,
       avatarUrl: input.avatarUrl ?? null,
-      pinnedContext: input.pinnedContext ?? '',
+      pinnedContext,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -133,22 +136,21 @@ export class DemoRepository implements KithRepository {
 
   /** Updates an existing friend profile in `localStorage`. */
   async updateFriend(friendId: string, input: Partial<UpsertFriendInput>): Promise<Friend> {
+    const nextFirstName = input.firstName !== undefined ? validateFirstName(input.firstName) : undefined;
+    const nextTag = input.lastNameOrTag !== undefined ? validateLastNameOrTag(input.lastNameOrTag) : undefined;
+    const nextPinned = input.pinnedContext !== undefined ? validatePinnedContext(input.pinnedContext) : undefined;
     const { friends } = this.ensureSeeded();
     const index = friends.findIndex((friend) => friend.id === friendId);
     if (index === -1) {
       throw new Error('Friend not found.');
     }
     const current = friends[index];
-    const nextFirstName = input.firstName !== undefined ? input.firstName.trim() : current.firstName;
-    if (nextFirstName.length === 0) {
-      throw new Error('First name is required.');
-    }
     const updated: Friend = {
       ...current,
-      firstName: nextFirstName,
-      lastNameOrTag: input.lastNameOrTag !== undefined ? normalizeTag(input.lastNameOrTag) : current.lastNameOrTag,
+      firstName: nextFirstName ?? current.firstName,
+      lastNameOrTag: input.lastNameOrTag !== undefined ? (nextTag ?? null) : current.lastNameOrTag,
       avatarUrl: input.avatarUrl !== undefined ? input.avatarUrl : current.avatarUrl,
-      pinnedContext: input.pinnedContext ?? current.pinnedContext,
+      pinnedContext: nextPinned ?? current.pinnedContext,
       updatedAt: new Date().toISOString(),
     };
     writeDemoJson(FRIENDS_KEY, friends.map((item, i) => (i === index ? updated : item)));
@@ -186,6 +188,7 @@ export class DemoRepository implements KithRepository {
     const contentHtml = sanitizeNoteHtml(input.contentHtml);
     const contentText = htmlToPlainText(contentHtml);
     assertNonEmptyNoteContent(contentText);
+    assertValidNoteLengths(contentHtml, contentText);
     const user = await this.getCurrentUser();
     const nowIso = new Date().toISOString();
     const created: Note = {
@@ -219,6 +222,7 @@ export class DemoRepository implements KithRepository {
     const contentText = hasHtml ? htmlToPlainText(contentHtml) : current.contentText;
     if (hasHtml) {
       assertNonEmptyNoteContent(contentText);
+      assertValidNoteLengths(contentHtml, contentText);
     }
     const updated: Note = {
       ...current,

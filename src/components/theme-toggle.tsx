@@ -6,13 +6,14 @@
 
 import { Moon, Sun } from 'lucide-react';
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import type { ThemePreference } from '@/lib/types';
 
 import styles from './theme-toggle.module.css';
 
 const THEME_STORAGE_KEY = 'kith:theme';
+const THEME_CHANGE_EVENT = 'kith:theme-change';
 
 /** Reads the currently active resolved theme from the document root. */
 function readResolvedTheme(): 'light' | 'dark' {
@@ -21,6 +22,11 @@ function readResolvedTheme(): 'light' | 'dark' {
   }
   const attr = document.documentElement.getAttribute('data-theme');
   return attr === 'dark' ? 'dark' : 'light';
+}
+
+/** Stable server snapshot avoiding SSR/client hydration mismatches. */
+function getServerThemeSnapshot(): 'light' | 'dark' {
+  return 'light';
 }
 
 /** Reads the persisted theme preference, defaulting to 'system'. */
@@ -37,6 +43,42 @@ function readStoredPreference(): ThemePreference {
 }
 
 /**
+ * Subscribes to explicit theme toggles and OS color-scheme changes.
+ *
+ * @param onStoreChange Callback triggered when the resolved theme changes.
+ * @returns Cleanup function detaching listeners.
+ */
+function subscribeToTheme(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  window.addEventListener(THEME_CHANGE_EVENT, onStoreChange);
+
+  if (typeof window.matchMedia !== 'function') {
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, onStoreChange);
+    };
+  }
+
+  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const handleSystemChange = (event: MediaQueryListEvent): void => {
+    if (readStoredPreference() !== 'system') {
+      return;
+    }
+    const nextTheme = event.matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', nextTheme);
+    onStoreChange();
+  };
+
+  mediaQuery.addEventListener('change', handleSystemChange);
+  return () => {
+    window.removeEventListener(THEME_CHANGE_EVENT, onStoreChange);
+    mediaQuery.removeEventListener('change', handleSystemChange);
+  };
+}
+
+/**
  * Persists a theme choice and updates the root data-theme attribute.
  *
  * @param nextTheme Target resolved theme ('light' or 'dark').
@@ -49,6 +91,7 @@ function applyTheme(nextTheme: 'light' | 'dark'): void {
   } catch {
     // Ignore storage quota or private-mode restrictions.
   }
+  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
 
 /**
@@ -56,34 +99,15 @@ function applyTheme(nextTheme: 'light' | 'dark'): void {
  * Evening Ink Dark modes with zero dark-mode initial icon flash.
  */
 export function ThemeToggle(): ReactElement {
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
-
-  useEffect(() => {
-    setResolvedTheme(readResolvedTheme());
-
-    if (typeof window.matchMedia !== 'function') {
-      return undefined;
-    }
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleSystemChange = (event: MediaQueryListEvent): void => {
-      if (readStoredPreference() !== 'system') {
-        return;
-      }
-      const nextTheme = event.matches ? 'dark' : 'light';
-      document.documentElement.setAttribute('data-theme', nextTheme);
-      setResolvedTheme(nextTheme);
-    };
-
-    mediaQuery.addEventListener('change', handleSystemChange);
-    return () => {
-      mediaQuery.removeEventListener('change', handleSystemChange);
-    };
-  }, []);
+  const resolvedTheme = useSyncExternalStore(
+    subscribeToTheme,
+    readResolvedTheme,
+    getServerThemeSnapshot,
+  );
 
   const handleToggle = (): void => {
     const nextTheme = readResolvedTheme() === 'dark' ? 'light' : 'dark';
     applyTheme(nextTheme);
-    setResolvedTheme(nextTheme);
   };
 
   const nextLabel =

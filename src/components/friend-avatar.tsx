@@ -6,7 +6,7 @@
 'use client';
 
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { getAvatarSwatch, getFriendInitials } from '@/lib/avatar-image';
 
@@ -50,15 +50,13 @@ export function FriendAvatar({
   avatarUrl,
   size = 'md',
 }: FriendAvatarProps): ReactElement {
-  const [imageFailed, setImageFailed] = useState<boolean>(false);
-
-  useEffect(() => {
-    setImageFailed(false);
-  }, [avatarUrl]);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const sizeClass = getSizeClassName(size);
   const showImage =
-    avatarUrl !== null && avatarUrl.trim().length > 0 && !imageFailed;
+    avatarUrl !== null &&
+    avatarUrl.trim().length > 0 &&
+    failedAvatarUrl !== avatarUrl;
 
   if (showImage) {
     return (
@@ -69,7 +67,7 @@ export function FriendAvatar({
           alt=""
           className={styles.image}
           onError={() => {
-            setImageFailed(true);
+            setFailedAvatarUrl(avatarUrl);
           }}
         />
       </span>

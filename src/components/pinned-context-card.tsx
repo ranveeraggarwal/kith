@@ -10,6 +10,8 @@ import { Pencil, Pin, Plus } from 'lucide-react';
 import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 
+import { MAX_PINNED_CONTEXT_LENGTH, validatePinnedContext } from '@/lib/validation';
+
 import styles from './pinned-context-card.module.css';
 
 /** Props for the PinnedContextCard component. */
@@ -50,12 +52,21 @@ export function PinnedContextCard({
     if (isSubmittingRef.current || isSaving) {
       return;
     }
+    let validatedContext: string;
+    try {
+      validatedContext = validatePinnedContext(draftText);
+    } catch (error: unknown) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Pinned context is too long.',
+      );
+      return;
+    }
     isSubmittingRef.current = true;
     setErrorMessage(null);
     setIsSaving(true);
 
     try {
-      await onSave(draftText.trim());
+      await onSave(validatedContext);
       setIsEditing(false);
     } catch (error: unknown) {
       const message =
@@ -110,6 +121,7 @@ export function PinnedContextCard({
               id="pinned-context-textarea"
               className="text-area"
               rows={3}
+              maxLength={MAX_PINNED_CONTEXT_LENGTH}
               placeholder="Partner, workplace, kids, dietary notes, gift ideas…"
               value={draftText}
               onChange={(event) => {
