@@ -1,0 +1,17 @@
+/* Pure-CSS icon visibility matching root data-theme before hydration. */
+
+.sunIcon {
+  display: none;
+}
+
+.moonIcon {
+  display: inline-block;
+}
+
+:global([data-theme='dark']) .sunIcon {
+  display: inline-block;
+}
+
+:global([data-theme='dark']) .moonIcon {
+  display: none;
+}

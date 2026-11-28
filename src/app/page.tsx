@@ -1,0 +1,244 @@
+/**
+ * @fileoverview Authenticated Home Screen displaying Kith's friend directory
+ * with instant search, persisted sort preferences, and friend creation modal.
+ */
+
+'use client';
+
+import { Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import type { ReactElement } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+
+import { AppHeader } from '@/components/app-header';
+import { DirectoryStateCard } from '@/components/directory-state-card';
+import {
+  DirectoryToolbar,
+  persistSortMode,
+  readStoredSortMode,
+} from '@/components/directory-toolbar';
+import { FriendFormModal } from '@/components/friend-form-modal';
+import { FriendListRow } from '@/components/friend-list-row';
+import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
+import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
+import type { Friend, Note, SessionUser, SortMode, UpsertFriendInput } from '@/lib/types';
+
+import styles from './home.module.css';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+  return fallback;
+}
+
+/** Renders Kith's authenticated Home Screen friend directory. */
+export default function HomePage(): ReactElement {
+  const router = useRouter();
+  const repo = getRepository();
+
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortMode, setSortMode] = useState<SortMode>('recent');
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadAttempt, setLoadAttempt] = useState<number>(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
+  const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    setSortMode(readStoredSortMode());
+
+    async function loadDirectory(): Promise<void> {
+      setIsLoading(true);
+      setLoadError(null);
+      try {
+        const currentUser = await repo.getCurrentUser();
+        if (!active) {
+          return;
+        }
+        if (currentUser === null) {
+          router.replace('/login');
+          return;
+        }
+        setUser(currentUser);
+        const [loadedFriends, loadedNotes] = await Promise.all([
+          repo.listFriends(),
+          repo.listAllNotes(),
+        ]);
+        if (!active) {
+          return;
+        }
+        setFriends(loadedFriends);
+        setNotes(loadedNotes);
+      } catch (error: unknown) {
+        if (active) {
+          setLoadError(getErrorMessage(error, 'Could not load your friends.'));
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadDirectory();
+    return () => {
+      active = false;
+    };
+  }, [repo, router, loadAttempt]);
+
+  const friendsWithStats = useMemo(
+    () => computeFriendsWithStats(friends, notes),
+    [friends, notes],
+  );
+
+  const displayedFriends = useMemo(() => {
+    const filtered = filterFriends(friendsWithStats, notes, searchQuery);
+    return sortFriends(filtered, sortMode);
+  }, [friendsWithStats, notes, searchQuery, sortMode]);
+
+  function handleRetryLoad(): void {
+    setLoadAttempt((previous) => previous + 1);
+  }
+
+  function handleSelectSort(mode: SortMode): void {
+    setSortMode(mode);
+    persistSortMode(mode);
+  }
+
+  async function handleSignOut(): Promise<void> {
+    setIsSigningOut(true);
+    setActionError(null);
+    try {
+      await signOutAndClearLocalData();
+      router.replace('/login');
+    } catch (error: unknown) {
+      setActionError(getErrorMessage(error, 'Could not sign out. Please retry.'));
+      setIsSigningOut(false);
+    }
+  }
+
+  async function handleCreateFriend(input: UpsertFriendInput): Promise<void> {
+    const createdFriend = await repo.createFriend(input);
+    setFriends((previous) => [createdFriend, ...previous]);
+  }
+
+  if (loadError !== null) {
+    return (
+      <>
+        {user !== null ? (
+          <AppHeader user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />
+        ) : null}
+        <main className="journal-shell">
+          <section className={styles.directorySection} aria-label="Journal status">
+            {actionError !== null ? (
+              <div className={styles.errorBanner} role="alert">
+                <span>{actionError}</span>
+              </div>
+            ) : null}
+            <DirectoryStateCard
+              variant="error"
+              message={loadError}
+              onRetry={handleRetryLoad}
+              isStandalone
+            />
+          </section>
+        </main>
+      </>
+    );
+  }
+
+  if (isLoading || user === null) {
+    return (
+      <main className="journal-shell">
+        <div className="loading-shell" role="status" aria-live="polite">
+          Opening your journal…
+        </div>
+      </main>
+    );
+  }
+
+  const trimmedQuery = searchQuery.trim();
+  const baseCount = friends.length === 1 ? '1 friend' : `${friends.length} friends`;
+  const countLabel =
+    trimmedQuery.length > 0
+      ? `${displayedFriends.length} of ${friends.length}`
+      : baseCount;
+
+  return (
+    <>
+      <AppHeader user={user} onSignOut={handleSignOut} isSigningOut={isSigningOut} />
+      <main className="journal-shell">
+        <section className={styles.directorySection} aria-labelledby="home-heading">
+          <div className={styles.headingRow}>
+            <div className={styles.titleGroup}>
+              <h1 id="home-heading" className={`serif-heading ${styles.pageTitle}`}>
+                Friends
+              </h1>
+              <span className={styles.friendCount} aria-live="polite">
+                {countLabel}
+              </span>
+            </div>
+            <button
+              id="add-friend-button"
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setIsAddModalOpen(true)}
+            >
+              <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
+              <span>Add Friend</span>
+            </button>
+          </div>
+
+          <DirectoryToolbar
+            searchQuery={searchQuery}
+            sortMode={sortMode}
+            isShortcutDisabled={isAddModalOpen}
+            onSearchChange={setSearchQuery}
+            onSelectSort={handleSelectSort}
+          />
+
+          {actionError !== null ? (
+            <div className={styles.errorBanner} role="alert">
+              <span>{actionError}</span>
+            </div>
+          ) : null}
+
+          {friends.length === 0 ? (
+            <DirectoryStateCard variant="empty" onAddFriend={() => setIsAddModalOpen(true)} />
+          ) : null}
+
+          {friends.length > 0 && displayedFriends.length === 0 ? (
+            <DirectoryStateCard
+              variant="no-matches"
+              searchQuery={trimmedQuery}
+              onClearSearch={() => setSearchQuery('')}
+            />
+          ) : null}
+
+          {displayedFriends.length > 0 ? (
+            <ul className={styles.friendList} aria-label="Friends directory">
+              {displayedFriends.map((friend) => (
+                <li key={friend.id}>
+                  <FriendListRow friend={friend} searchQuery={trimmedQuery} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      </main>
+
+      <FriendFormModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        onSubmit={handleCreateFriend}
+        onUploadAvatar={(blob, mimeType) => repo.uploadAvatar(blob, mimeType)}
+      />
+    </>
+  );
+}
