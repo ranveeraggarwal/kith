@@ -7,7 +7,7 @@
 
 import { X } from 'lucide-react';
 import type { FormEvent, ReactElement } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { FriendFormDraftState } from '@/components/discard-changes-bar';
 import {
@@ -32,10 +32,11 @@ export interface FriendFormModalProps {
   onUploadAvatar: (blob: Blob, mimeType: string) => Promise<string>;
 }
 
-/** Renders a modal form for adding or editing a friend with deferred avatar upload. */
-export function FriendFormModal(props: FriendFormModalProps): ReactElement | null {
-  const { isOpen, initialFriend = null, onClose, onSubmit, onUploadAvatar } = props;
-  const [draft, setDraft] = useState<FriendFormDraftState>(() => createInitialFriendFormDraft(null));
+function FriendFormModalContent(
+  props: Omit<FriendFormModalProps, 'isOpen'> & { initialFriend: Friend | null },
+): ReactElement {
+  const { initialFriend, onClose, onSubmit, onUploadAvatar } = props;
+  const [draft, setDraft] = useState<FriendFormDraftState>(() => createInitialFriendFormDraft(initialFriend));
   const [isProcessingAvatar, setIsProcessingAvatar] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -48,18 +49,6 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
   const isEditMode = initialFriend !== null;
   const isBusy = isSaving || isProcessingAvatar;
   const isDirty = isFriendFormDirty(draft, initialFriend);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setDraft(createInitialFriendFormDraft(initialFriend));
-    setErrorMessage(null);
-    setShowDiscardConfirm(false);
-    setIsProcessingAvatar(false);
-    setIsSaving(false);
-    isSubmittingRef.current = false;
-  }, [isOpen, initialFriend]);
 
   function updateDraft(patch: Partial<FriendFormDraftState>): void {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -88,11 +77,7 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
     handleDismissRequest();
   }
 
-  useModalDialog({ isOpen, disabled: isBusy, onClose: handleEscape, containerRef: sheetRef, initialFocusRef: firstNameInputRef });
-
-  if (!isOpen) {
-    return null;
-  }
+  useModalDialog({ isOpen: true, disabled: isBusy, onClose: handleEscape, containerRef: sheetRef, initialFocusRef: firstNameInputRef });
 
   async function handleFormSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -150,7 +135,6 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
 
         <form className={styles.form} onSubmit={handleFormSubmit} noValidate>
           <FriendAvatarPicker
-            key={previewFriendId}
             friendId={previewFriendId}
             firstName={draft.firstName}
             lastNameOrTag={draft.lastNameOrTag}
@@ -233,5 +217,22 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
         </form>
       </div>
     </div>
+  );
+}
+
+/** Renders a modal form for adding or editing a friend with deferred avatar upload. */
+export function FriendFormModal(props: FriendFormModalProps): ReactElement | null {
+  if (!props.isOpen) {
+    return null;
+  }
+  const initialFriend = props.initialFriend ?? null;
+  return (
+    <FriendFormModalContent
+      key={initialFriend?.id ?? 'new'}
+      initialFriend={initialFriend}
+      onClose={props.onClose}
+      onSubmit={props.onSubmit}
+      onUploadAvatar={props.onUploadAvatar}
+    />
   );
 }
