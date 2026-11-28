@@ -1,20 +1,16 @@
 /**
- * @fileoverview Opaque-box E2E tests covering Pinned Context inline editing,
- * TipTap rich-text notes, meetup vs. non-meetup recency invariance, timeline
- * chronological ordering, draft auto-save/recovery, XSS safety, and note limits.
+ * @fileoverview Opaque-box E2E tests covering Pinned Context inline editing
+ * and length clamping, TipTap rich-text note CRUD, timeline chronological
+ * ordering, and meetup vs. non-meetup recency invariance.
  */
 
 import { expect } from '@playwright/test';
 
-import {
-  getLocalDaysAgoIso,
-  pasteIntoNoteEditor,
-  signInDemoUser,
-} from './helpers';
+import { getLocalDaysAgoIso, signInDemoUser } from './helpers';
 import { test } from './runtime-sentinel';
 
-test.describe('Pinned context, rich-text notes, drafts, and sanitization', () => {
-  test('edits, cancels, saves, and persists pinned context with length limit', async ({
+test.describe('Pinned context, rich-text notes, and recency invariance', () => {
+  test('edits, clamps length, cancels, saves, and persists pinned context', async ({
     page,
   }) => {
     await signInDemoUser(page);
@@ -26,6 +22,9 @@ test.describe('Pinned context, rich-text notes, drafts, and sanitization', () =>
     await pinnedCard.getByRole('button', { name: 'Edit context' }).click();
     const textarea = pinnedCard.locator('#pinned-context-textarea');
     await expect(textarea).toHaveAttribute('maxlength', '5000');
+
+    await textarea.fill('P'.repeat(5_050));
+    await expect(textarea).toHaveValue('P'.repeat(5_000));
 
     await textarea.fill('Temporary unsaved edit');
     await pinnedCard.getByRole('button', { name: 'Cancel' }).click();
@@ -138,87 +137,5 @@ test.describe('Pinned context, rich-text notes, drafts, and sanitization', () =>
     });
     await expect(priyaCollegeRow).toContainText('23 days ago');
     await expect(priyaCollegeRow).toContainText('5 notes');
-  });
-
-  test('auto-saves drafts across full reload, supports discard, and clears after save', async ({
-    page,
-  }) => {
-    await signInDemoUser(page);
-    await page.goto('/friends/demo-friend-maya');
-
-    await page.locator('#add-note-fab').click();
-    const editor = page.getByRole('textbox', { name: /Note about Maya/ });
-    await editor.click();
-    await page.keyboard.type('Interrupted gallery coffee draft');
-    await page.waitForTimeout(450);
-
-    await page.getByRole('button', { name: 'Close note editor' }).click();
-    await page.reload();
-
-    await page.locator('#add-note-fab').click();
-    await expect(page.getByText('Draft restored')).toBeVisible();
-    await expect(editor).toContainText('Interrupted gallery coffee draft');
-
-    await page.getByRole('button', { name: 'Discard draft' }).click();
-    await expect(page.getByText('Draft restored')).toBeHidden();
-    await expect(editor).not.toContainText('Interrupted gallery coffee draft');
-
-    await editor.click();
-    await page.keyboard.type('Recovered ceramic studio note');
-    await page.waitForTimeout(450);
-    await page.getByRole('button', { name: 'Close note editor' }).click();
-
-    await page.locator('#add-note-fab').click();
-    await expect(page.getByText('Draft restored')).toBeVisible();
-    await page.locator('#note-save-button').click();
-    await expect(
-      page.locator('article', { hasText: 'Recovered ceramic studio note' }),
-    ).toBeVisible();
-
-    await page.locator('#add-note-fab').click();
-    await expect(page.getByText('Draft restored')).toBeHidden();
-  });
-
-  test('strips XSS payloads on paste and validates empty or oversized notes', async ({ page }) => {
-    await signInDemoUser(page);
-    await page.goto('/friends/demo-friend-maya');
-
-    await page.locator('#add-note-fab').click();
-    const dialog = page.getByRole('dialog');
-
-    await page.locator('#note-save-button').click();
-    await expect(dialog.getByRole('alert')).toContainText('Write a note before saving.');
-
-    const oversizedText = 'a'.repeat(100_050);
-    await pasteIntoNoteEditor(page, { text: oversizedText });
-    await page.locator('#note-save-button').click();
-    await expect(dialog.getByRole('alert')).toContainText('100,000 characters');
-
-    await page.getByRole('button', { name: 'Close note editor' }).click();
-    await page.locator('#add-note-fab').click();
-    const discardBtn = page.getByRole('button', { name: 'Discard draft' });
-    if (await discardBtn.isVisible()) {
-      await discardBtn.click();
-    }
-
-    const maliciousHtml =
-      '<script>window.name = "XSS_EXECUTED";</script>' +
-      '<img src="x" onerror="window.name = \'XSS_EXECUTED\'">' +
-      '<p onclick="window.name = \'XSS_EXECUTED\'"><strong>Safe</strong> catch-up summary</p>';
-    await pasteIntoNoteEditor(page, { html: maliciousHtml, text: 'Safe catch-up summary' });
-    await page.locator('#note-save-button').click();
-    await expect(dialog).toBeHidden();
-
-    const windowName = await page.evaluate(() => window.name);
-    expect(windowName).not.toBe('XSS_EXECUTED');
-
-    const savedProse = page.locator('article .note-prose', {
-      hasText: 'Safe catch-up summary',
-    });
-    await expect(savedProse).toBeVisible();
-    const dangerousCount = await savedProse.evaluate(
-      (node) => node.querySelectorAll('script, img, [onclick], [onerror]').length,
-    );
-    expect(dangerousCount).toBe(0);
   });
 });

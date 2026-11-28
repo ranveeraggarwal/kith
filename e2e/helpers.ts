@@ -1,14 +1,47 @@
 /**
  * @fileoverview Shared opaque-box Playwright interaction helpers for Kith E2E
- * tests (simulated login, theme switching, real PNG upload buffers, local date
- * math, responsive overflow checks, touch-target assertions, and paste events).
+ * tests (simulated login, theme switching, valid PNG upload buffers, local
+ * date math, responsive/touch assertions, image decode checks, and paste).
  */
 
-import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { deflateSync } from 'node:zlib';
 
-const VALID_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADklEQVR4nGNgGAWjYBQAAAEAAQHB4m4VAAAAAElFTkSuQmCC';
+import { expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+
+/** Clipboard payload passed into TipTap paste tests. */
+export interface PastePayload {
+  html?: string;
+  text?: string;
+}
+
+/** Computed foreground and background colors read from `document.body`. */
+export interface BodyThemeColors {
+  backgroundColor: string;
+  color: string;
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function computeCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildPngChunk(type: string, data: Buffer): Buffer {
+  const lengthBuf = Buffer.alloc(4);
+  lengthBuf.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(computeCrc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([lengthBuf, typeBuf, data, crcBuf]);
+}
 
 /**
  * Signs in via Kith's Local Preview Mode simulated Magic Link flow.
@@ -52,16 +85,58 @@ export async function setTheme(
   await expect(page.locator('html')).toHaveAttribute('data-theme', targetTheme);
 }
 
-/** Returns a valid 4x4 PNG buffer suitable for real canvas avatar uploads. */
-export function createSamplePngBuffer(): Buffer {
-  return Buffer.from(VALID_PNG_BASE64, 'base64');
+/** Reads the computed `backgroundColor` and `color` of `document.body`. */
+export async function readBodyThemeColors(page: Page): Promise<BodyThemeColors> {
+  return page.evaluate(() => {
+    const styles = window.getComputedStyle(document.body);
+    return { backgroundColor: styles.backgroundColor, color: styles.color };
+  });
 }
 
-/**
- * Computes a local-timezone calendar date offset by `daysAgo` in `YYYY-MM-DD`.
- *
- * @param daysAgo Number of days before today.
- */
+/** Reads normalized visible row labels in the Home friends directory. */
+export async function getDisplayedFriendLabels(page: Page): Promise<string[]> {
+  const rows = page.locator('ul[aria-label="Friends directory"] > li a');
+  const count = await rows.count();
+  const labels: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const text = await rows.nth(index).innerText();
+    labels.push(text.replace(/\s+/g, ' ').trim());
+  }
+  return labels;
+}
+
+/** Returns a structurally valid 4x4 terracotta RGB PNG for avatar uploads. */
+export function createSamplePngBuffer(): Buffer {
+  const width = 4;
+  const height = 4;
+  const ihdrData = Buffer.alloc(13);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
+  ihdrData[8] = 8;
+  ihdrData[9] = 2;
+
+  const rowStride = 1 + width * 3;
+  const scanlines = Buffer.alloc(height * rowStride);
+  for (let row = 0; row < height; row += 1) {
+    const rowStart = row * rowStride;
+    scanlines[rowStart] = 0;
+    for (let col = 0; col < width; col += 1) {
+      const px = rowStart + 1 + col * 3;
+      scanlines[px] = 180;
+      scanlines[px + 1] = 76;
+      scanlines[px + 2] = 49;
+    }
+  }
+
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    buildPngChunk('IHDR', ihdrData),
+    buildPngChunk('IDAT', deflateSync(scanlines)),
+    buildPngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** Computes a local-timezone calendar date offset by `daysAgo` in `YYYY-MM-DD`. */
 export function getLocalDaysAgoIso(daysAgo: number): string {
   const date = new Date();
   date.setHours(12, 0, 0, 0);
@@ -72,11 +147,7 @@ export function getLocalDaysAgoIso(daysAgo: number): string {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Asserts the current document has zero horizontal overflow.
- *
- * @param page Active Playwright page.
- */
+/** Asserts the current document has zero horizontal overflow. */
 export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -88,12 +159,7 @@ export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
-/**
- * Asserts every specified visible control satisfies the 44px touch-target floor.
- *
- * @param page Active Playwright page.
- * @param selectors CSS selectors of interactive elements to measure.
- */
+/** Asserts every specified visible control satisfies the 44px touch-target floor. */
 export async function assertTouchTargets(
   page: Page,
   selectors: readonly string[],
@@ -101,13 +167,31 @@ export async function assertTouchTargets(
   for (const selector of selectors) {
     const locator = page.locator(selector);
     await expect(locator).toBeVisible();
-    const box = await locator.boundingBox();
-    expect(box, `Expected bounding box for ${selector}`).not.toBeNull();
-    if (box !== null) {
-      expect(box.height, `Expected height >= 44px for ${selector}`).toBeGreaterThanOrEqual(44);
-      expect(box.width, `Expected width >= 44px for ${selector}`).toBeGreaterThanOrEqual(44);
-    }
+    await expect
+      .poll(
+        async () => {
+          const box = await locator.boundingBox();
+          return box !== null ? Math.min(box.width, box.height) : 0;
+        },
+        { message: `Expected >= 44x44px touch target for ${selector}` },
+      )
+      .toBeGreaterThanOrEqual(44);
   }
+}
+
+/** Asserts an `<img>` element is visible and decoded with non-zero dimensions. */
+export async function assertImageDecoded(image: Locator): Promise<void> {
+  await expect(image).toBeVisible();
+  await expect
+    .poll(async () =>
+      image.evaluate((element) => {
+        if (!(element instanceof HTMLImageElement)) {
+          return false;
+        }
+        return element.complete && element.naturalWidth > 0 && element.naturalHeight > 0;
+      }),
+    )
+    .toBe(true);
 }
 
 /**
@@ -119,7 +203,7 @@ export async function assertTouchTargets(
  */
 export async function pasteIntoNoteEditor(
   page: Page,
-  payload: { html?: string; text?: string },
+  payload: PastePayload,
 ): Promise<void> {
   const editor = page.getByRole('textbox', { name: /Note about/ });
   await editor.click();

@@ -5,21 +5,14 @@
  */
 
 import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
 
-import { createSamplePngBuffer, signInDemoUser } from './helpers';
+import {
+  assertImageDecoded,
+  createSamplePngBuffer,
+  getDisplayedFriendLabels,
+  signInDemoUser,
+} from './helpers';
 import { test } from './runtime-sentinel';
-
-async function getDisplayedFriendLabels(page: Page): Promise<string[]> {
-  const rows = page.locator('ul[aria-label="Friends directory"] > li a');
-  const count = await rows.count();
-  const labels: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const text = await rows.nth(index).innerText();
-    labels.push(text.replace(/\s+/g, ' ').trim());
-  }
-  return labels;
-}
 
 test.describe('Home directory, search, sorting, and friend CRUD', () => {
   test('renders seeded friends with badges, note counts, and Priya disambiguation', async ({
@@ -90,6 +83,15 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
     expect(labels[2]).toContain('Devon');
     expect(labels[3]).toContain('Work');
 
+    await page.locator('#sort-recent-button').click();
+    await expect(page.locator('#sort-recent-button')).toHaveAttribute('aria-pressed', 'true');
+    labels = await getDisplayedFriendLabels(page);
+    expect(labels[0]).toContain('Maya');
+    expect(labels[1]).toContain('Devon');
+    expect(labels[2]).toContain('College');
+    expect(labels[3]).toContain('Work');
+
+    await page.locator('#sort-notes-button').click();
     await page.reload();
     await expect(page.locator('#sort-notes-button')).toHaveAttribute('aria-pressed', 'true');
     labels = await getDisplayedFriendLabels(page);
@@ -136,28 +138,35 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
 
-    await expect(page.locator('#friend-first-name-input')).toHaveAttribute('maxlength', '100');
-    await expect(page.locator('#friend-tag-input')).toHaveAttribute('maxlength', '100');
-    await expect(page.locator('#friend-pinned-context-input')).toHaveAttribute(
-      'maxlength',
-      '5000',
-    );
+    const firstNameInput = page.locator('#friend-first-name-input');
+    const tagInput = page.locator('#friend-tag-input');
+    const pinnedInput = page.locator('#friend-pinned-context-input');
+    await expect(firstNameInput).toHaveAttribute('maxlength', '100');
+    await expect(tagInput).toHaveAttribute('maxlength', '100');
+    await expect(pinnedInput).toHaveAttribute('maxlength', '5000');
 
     await page.locator('#friend-save-button').click();
     const formAlert = dialog.getByRole('alert');
     await expect(formAlert).toBeVisible();
     await expect(formAlert).toContainText('First name is required');
 
+    await firstNameInput.fill('A'.repeat(120));
+    await expect(firstNameInput).toHaveValue('A'.repeat(100));
+    await tagInput.fill('B'.repeat(120));
+    await expect(tagInput).toHaveValue('B'.repeat(100));
+    await pinnedInput.fill('C'.repeat(5_050));
+    await expect(pinnedInput).toHaveValue('C'.repeat(5_000));
+
     await page.locator('#friend-avatar-file-input').setInputFiles({
       name: 'avatar.png',
       mimeType: 'image/png',
       buffer: createSamplePngBuffer(),
     });
-    await expect(dialog.locator('img')).toBeVisible();
+    await assertImageDecoded(dialog.locator('img'));
 
-    await page.locator('#friend-first-name-input').fill('Nadia');
-    await page.locator('#friend-tag-input').fill('Pottery class');
-    await page.locator('#friend-pinned-context-input').fill('Prefers oat flat whites');
+    await firstNameInput.fill('Nadia');
+    await tagInput.fill('Pottery class');
+    await pinnedInput.fill('Prefers oat flat whites');
     await page.locator('#friend-save-button').click();
     await expect(dialog).toBeHidden();
 
@@ -165,7 +174,9 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
       hasText: 'Nadia',
     });
     await expect(nadiaRow).toBeVisible();
-    await expect(nadiaRow.locator('img')).toHaveAttribute('src', /^data:image\//);
+    const nadiaAvatar = nadiaRow.locator('img');
+    await expect(nadiaAvatar).toHaveAttribute('src', /^data:image\//);
+    await assertImageDecoded(nadiaAvatar);
     await nadiaRow.click();
 
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Nadia');
@@ -173,7 +184,7 @@ test.describe('Home directory, search, sorting, and friend CRUD', () => {
 
     await page.locator('#edit-friend-button').click();
     await expect(dialog).toBeVisible();
-    await page.locator('#friend-tag-input').fill('Ceramics studio');
+    await tagInput.fill('Ceramics studio');
     await page.locator('#friend-save-button').click();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Ceramics studio');

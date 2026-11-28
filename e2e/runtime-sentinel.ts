@@ -15,13 +15,7 @@ export interface CspViolationRecord {
 
 /** Runtime hygiene sentinel attached automatically to every E2E page. */
 export interface RuntimeSentinel {
-  allowHttpStatus: (urlPattern: RegExp, status: number) => void;
   assertClean: () => Promise<void>;
-}
-
-interface AllowedHttpFailure {
-  urlPattern: RegExp;
-  status: number;
 }
 
 interface E2eFixtures {
@@ -81,19 +75,24 @@ async function registerCspListener(page: Page): Promise<void> {
 }
 
 /**
- * Attaches runtime listeners for console errors, page errors, CSP violations,
- * and HTTP >= 400 responses on a Playwright page.
+ * Attaches runtime listeners for HTTP >= 400 responses, console errors, page
+ * errors, and CSP violations on a Playwright page.
  *
  * @param page Target Playwright page instance.
  */
 export async function attachRuntimeSentinel(page: Page): Promise<RuntimeSentinel> {
+  const httpFailures: string[] = [];
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
-  const httpFailures: string[] = [];
-  const allowedFailures: AllowedHttpFailure[] = [];
 
   await registerCspListener(page);
 
+  page.on('response', (response) => {
+    const status = response.status();
+    if (status >= 400) {
+      httpFailures.push(`${status} ${response.url()}`);
+    }
+  });
   page.on('console', (message) => {
     if (message.type() === 'error') {
       consoleErrors.push(message.text());
@@ -102,30 +101,14 @@ export async function attachRuntimeSentinel(page: Page): Promise<RuntimeSentinel
   page.on('pageerror', (error) => {
     pageErrors.push(error.message);
   });
-  page.on('response', (response) => {
-    const status = response.status();
-    if (status < 400) {
-      return;
-    }
-    const url = response.url();
-    const isAllowed = allowedFailures.some(
-      (rule) => rule.status === status && rule.urlPattern.test(url),
-    );
-    if (!isAllowed) {
-      httpFailures.push(`${status} ${url}`);
-    }
-  });
 
   return {
-    allowHttpStatus: (urlPattern: RegExp, status: number): void => {
-      allowedFailures.push({ urlPattern, status });
-    },
     assertClean: async (): Promise<void> => {
       const cspViolations = await readCspViolations(page);
+      expect(httpFailures, 'Expected zero unexpected HTTP >= 400 responses').toEqual([]);
       expect(consoleErrors, 'Expected zero console.error messages').toEqual([]);
       expect(pageErrors, 'Expected zero uncaught pageerror exceptions').toEqual([]);
       expect(cspViolations, 'Expected zero CSP violations').toEqual([]);
-      expect(httpFailures, 'Expected zero unexpected HTTP >= 400 responses').toEqual([]);
     },
   };
 }

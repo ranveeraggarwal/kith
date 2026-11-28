@@ -90,15 +90,29 @@ test.describe('Authentication and security invariants', () => {
     );
     expect(pageNonce).not.toBeNull();
 
-    const htmlNonces = await page.evaluate(() => {
+    const scriptNonceCheck = await page.evaluate(() => {
       const scripts = Array.from(document.querySelectorAll('script'));
-      return scripts
+      const nonces = scripts
         .map((script) => script.nonce || script.getAttribute('nonce') || '')
         .filter((value) => value.length > 0);
+      const themeScript = scripts.find(
+        (script) => (script.textContent ?? '').includes('kith:theme'),
+      );
+      let themeScriptNonce = '';
+      if (themeScript !== undefined) {
+        themeScriptNonce = themeScript.nonce || themeScript.getAttribute('nonce') || '';
+      }
+      return {
+        nonces,
+        themeScriptFound: themeScript !== undefined,
+        themeScriptNonce,
+      };
     });
-    expect(htmlNonces.length).toBeGreaterThan(0);
+    expect(scriptNonceCheck.nonces.length).toBeGreaterThan(0);
+    expect(scriptNonceCheck.themeScriptFound).toBe(true);
     if (pageNonce !== null) {
-      expect(htmlNonces).toContain(pageNonce);
+      expect(scriptNonceCheck.nonces).toContain(pageNonce);
+      expect(scriptNonceCheck.themeScriptNonce).toBe(pageNonce);
     }
   });
 

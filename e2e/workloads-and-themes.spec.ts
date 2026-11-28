@@ -7,10 +7,13 @@
 import { expect } from '@playwright/test';
 
 import {
+  assertImageDecoded,
   assertNoHorizontalOverflow,
   assertTouchTargets,
   createSamplePngBuffer,
+  getDisplayedFriendLabels,
   getLocalDaysAgoIso,
+  readBodyThemeColors,
   setTheme,
   signInDemoUser,
 } from './helpers';
@@ -36,9 +39,17 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
       '#sort-notes-button',
     ]);
 
+    await setTheme(page, 'light');
+    const lightColors = await readBodyThemeColors(page);
+
     await setTheme(page, 'dark');
+    const darkColors = await readBodyThemeColors(page);
+    expect(darkColors.backgroundColor).not.toBe(lightColors.backgroundColor);
+    expect(darkColors.color).not.toBe(lightColors.color);
+
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect.poll(() => readBodyThemeColors(page)).toEqual(darkColors);
 
     await page.goto('/friends/demo-friend-maya');
     await assertNoHorizontalOverflow(page);
@@ -50,9 +61,21 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
       '#add-note-fab',
     ]);
 
+    await page.locator('#add-note-fab').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await assertTouchTargets(page, [
+      '#toolbar-bold-button',
+      '#toolbar-italic-button',
+      '#toolbar-underline-button',
+      '#toolbar-bullet-list-button',
+      '#toolbar-ordered-list-button',
+    ]);
+    await page.getByRole('button', { name: 'Close note editor' }).click();
+
     await setTheme(page, 'light');
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect.poll(() => readBodyThemeColors(page)).toEqual(lightColors);
   });
 
   test('updates search snippets, note counts, and sort ordering after live note mutations', async ({
@@ -80,9 +103,21 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
 
     await page.locator('#back-to-home-link').click();
     await expect(page).toHaveURL(/\/$/);
+    const directory = page.locator('ul[aria-label="Friends directory"]');
+    await expect(directory.locator('li')).toHaveCount(4);
+
+    // Priya · Work moved up above Devon (5d) and Priya · College (23d) in Most Recent order.
+    const sortedLabels = await getDisplayedFriendLabels(page);
+    const workIndex = sortedLabels.findIndex((label) => label.includes('Work'));
+    const devonIndex = sortedLabels.findIndex((label) => label.includes('Devon'));
+    const collegeIndex = sortedLabels.findIndex((label) => label.includes('College'));
+    expect(workIndex).toBeGreaterThanOrEqual(0);
+    expect(workIndex).toBeLessThan(devonIndex);
+    expect(devonIndex).toBeLessThan(collegeIndex);
+    expect(sortedLabels[workIndex]).toContain('Met today');
+    expect(sortedLabels[workIndex]).toContain('1 note');
 
     await page.locator('#friend-search-input').fill('cardamom croissant');
-    const directory = page.locator('ul[aria-label="Friends directory"]');
     await expect(directory.locator('li')).toHaveCount(1);
     await expect(directory.locator('li').first()).toContainText('Work');
     await expect(directory.locator('li').first()).toContainText('cardamom croissant');
@@ -122,6 +157,7 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
         hasText: 'Elena',
       });
       await expect(elenaRow).toBeVisible();
+      await assertImageDecoded(elenaRow.locator('img'));
       await elenaRow.click();
       await expect(page.getByRole('heading', { level: 1 })).toContainText('Elena');
       await assertNoHorizontalOverflow(page);
