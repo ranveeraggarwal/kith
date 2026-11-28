@@ -76,19 +76,19 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
       tombstones: [],
     };
 
+    let uploadedJournalPayload = '';
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
-        const q = new URL(url).searchParams.get('q') ?? '';
-        if (q.includes("value='root'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'folder-root', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
-        }
-        if (q.includes("value='avatars'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'folder-avatars', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
-        }
+        const params = new URL(url).searchParams;
+        expect(params.get('spaces')).toBe('appDataFolder');
+        const q = params.get('q') ?? '';
         if (q.includes("value='journal'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'file-journal', createdTime: '2026-11-01T00:00:00Z', parents: ['folder-root'] }] }), { status: 200 });
+          return new Response(
+            JSON.stringify({ files: [{ id: 'file-journal', createdTime: '2026-11-01T00:00:00Z' }] }),
+            { status: 200 },
+          );
         }
       }
       if (url.includes('upload/drive/v3/files?uploadType=multipart') && method === 'POST') {
@@ -125,6 +125,7 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
         return new Response(JSON.stringify(remoteJournal), { status: 200 });
       }
       if (url.includes('upload/drive/v3/files/file-journal') && method === 'PATCH') {
+        uploadedJournalPayload = String(init?.body ?? '');
         return new Response(JSON.stringify({ id: 'file-journal', version: '3', headRevisionId: 'rev-3' }), { status: 200 });
       }
       return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
@@ -135,9 +136,13 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     expect(snap.friends.map((f) => f.id).sort()).toEqual(['f-remote', 'f1']);
     expect(snap.friends.find((f) => f.id === 'f1')?.avatarDriveFileId).toBe('drive-avatar-1');
     expect(snap.notes.map((n) => n.id).sort()).toEqual(['n1', 'n2']);
+    // Uploaded payload must be an AES-256-GCM envelope with zero plaintext friend/note text!
+    expect(uploadedJournalPayload).toContain('"format":"kith-envelope"');
+    expect(uploadedJournalPayload).not.toContain('Maya');
+    expect(uploadedJournalPayload).not.toContain('Saved during');
   });
 
-  it('merges duplicate Drive folders/journals, reconciles concurrent PATCH version jumps, and trashes duplicates', async () => {
+  it('merges duplicate journals in appDataFolder, reconciles concurrent PATCH version jumps, and deletes duplicates', async () => {
     const db = new LocalJournalDb('test-dedup-and-revisions');
     await db.putFriend({
       id: 'f-local',
@@ -151,7 +156,7 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
       updatedAt: '2026-11-28T10:00:00.000Z',
     });
 
-    const trashedIds: string[] = [];
+    const deletedIds: string[] = [];
     let patchCount = 0;
 
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -159,29 +164,12 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
       const method = init?.method ?? 'GET';
       if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
         const q = new URL(url).searchParams.get('q') ?? '';
-        if (q.includes("value='root'")) {
-          return new Response(
-            JSON.stringify({
-              files: [
-                { id: 'root-oldest', createdTime: '2026-11-01T00:00:00Z' },
-                { id: 'root-dup', createdTime: '2026-11-02T00:00:00Z' },
-              ],
-            }),
-            { status: 200 },
-          );
-        }
-        if (q.includes("value='avatars'")) {
-          return new Response(
-            JSON.stringify({ files: [{ id: 'avatars-oldest', createdTime: '2026-11-01T00:00:00Z' }] }),
-            { status: 200 },
-          );
-        }
         if (q.includes("value='journal'")) {
           return new Response(
             JSON.stringify({
               files: [
-                { id: 'journal-main', createdTime: '2026-11-01T00:00:00Z', parents: ['root-oldest'] },
-                { id: 'journal-dup', createdTime: '2026-11-02T00:00:00Z', parents: ['root-dup'] },
+                { id: 'journal-main', createdTime: '2026-11-01T00:00:00Z' },
+                { id: 'journal-dup', createdTime: '2026-11-02T00:00:00Z' },
               ],
             }),
             { status: 200 },
@@ -210,7 +198,6 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
       }
       if (url.includes('upload/drive/v3/files/journal-main') && method === 'PATCH') {
         patchCount += 1;
-        // First PATCH jumps from v5 -> v7 (meaning another device wrote rev-6 in between!)
         if (patchCount === 1) {
           return new Response(JSON.stringify({ id: 'journal-main', version: '7', headRevisionId: 'rev-7' }), { status: 200 });
         }
@@ -230,10 +217,10 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
           { status: 200 },
         );
       }
-      if (method === 'PATCH' && url.startsWith('https://www.googleapis.com/drive/v3/files/')) {
+      if (method === 'DELETE' && url.startsWith('https://www.googleapis.com/drive/v3/files/')) {
         const id = url.split('/').pop() ?? '';
-        trashedIds.push(id);
-        return new Response(JSON.stringify({ id }), { status: 200 });
+        deletedIds.push(id);
+        return new Response('', { status: 204 });
       }
       return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
     });
@@ -242,7 +229,7 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     const snap = await db.readSnapshot();
     expect(snap.friends.map((f) => f.id).sort()).toEqual(['f-from-dup', 'f-from-rev6', 'f-local']);
     expect(patchCount).toBe(2);
-    expect(trashedIds.sort()).toEqual(['journal-dup', 'root-dup']);
+    expect(deletedIds).toEqual(['journal-dup']);
   });
 
   it('pauses on account switch to avoid cross-account leak and supports disconnect with wipeLocal', async () => {
@@ -277,12 +264,10 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     const manager = new DriveSyncManager(db, mockFetch);
     await manager.initialize();
 
-    // Must halt in account-conflict instead of silently uploading Account A's data to Account B!
     expect(manager.getSnapshot().status).toBe('account-conflict');
     expect(manager.getSnapshot().accountConflict?.previousEmail).toBe('a@example.com');
     expect(manager.getSnapshot().accountConflict?.newEmail).toBe('b@example.com');
 
-    // Disconnect with wipeLocal clears IndexedDB cleanly
     await manager.disconnectDrive({ wipeLocal: true });
     expect(manager.getSnapshot().connected).toBe(false);
     expect((await db.readSnapshot()).friends).toHaveLength(0);
@@ -309,14 +294,8 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
       const method = init?.method ?? 'GET';
       if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
         const q = new URL(url).searchParams.get('q') ?? '';
-        if (q.includes("value='root'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'r1', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
-        }
-        if (q.includes("value='avatars'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'a1', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
-        }
         if (q.includes("value='journal'")) {
-          return new Response(JSON.stringify({ files: [{ id: 'j1', createdTime: '2026-11-01T00:00:00Z', parents: ['r1'] }] }), { status: 200 });
+          return new Response(JSON.stringify({ files: [{ id: 'j1', createdTime: '2026-11-01T00:00:00Z' }] }), { status: 200 });
         }
       }
       if (url.includes('/files/j1?fields=')) {
@@ -330,7 +309,6 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
         return new Response(JSON.stringify({ id: 'j1', version: '7', headRevisionId: 'rev-6' }), { status: 200 });
       }
       if (url.includes('/files/j1/revisions?')) {
-        // Adjacent content revisions: rev-5 -> rev-6 (no intervening content writer)
         return new Response(JSON.stringify({ revisions: [{ id: 'rev-5' }, { id: 'rev-6' }] }), { status: 200 });
       }
       if (url.includes('/files/j1/revisions/')) {
@@ -342,5 +320,101 @@ describe('DriveSyncManager & runDriveSyncCycle hardening', () => {
     await runDriveSyncCycle(db, 'tok', mockFetch);
     expect(patchCount).toBe(1);
     expect(revDownloadCount).toBe(0);
+  });
+
+  it('never permanently deletes a duplicate journal.json that failed to read or merge', async () => {
+    const db = new LocalJournalDb('test-preserve-unmerged-dup');
+    const deletedIds: string[] = [];
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return new Response(
+          JSON.stringify({
+            files: [
+              { id: 'journal-main', createdTime: '2026-11-01T00:00:00Z' },
+              { id: 'journal-dup-unreadable', createdTime: '2026-11-02T00:00:00Z' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/files/journal-dup-unreadable?fields=')) {
+        return new Response(JSON.stringify({ id: 'journal-dup-unreadable', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/journal-dup-unreadable?alt=media')) {
+        return new Response('{corrupted json', { status: 200 });
+      }
+      if (url.includes('/files/journal-main?fields=')) {
+        return new Response(JSON.stringify({ id: 'journal-main', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/journal-main?alt=media')) {
+        return new Response(JSON.stringify({ schemaVersion: 1, friends: [], notes: [], tombstones: [] }), { status: 200 });
+      }
+      if (method === 'DELETE' && url.startsWith('https://www.googleapis.com/drive/v3/files/')) {
+        deletedIds.push(url.split('/').pop() ?? '');
+        return new Response('', { status: 204 });
+      }
+      return new Response(JSON.stringify({ id: 'journal-main', version: '2' }), { status: 200 });
+    });
+
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    expect(deletedIds).toEqual([]);
+  });
+
+  it('marks an undecryptable remote avatar as missing so subsequent syncs stop re-downloading it', async () => {
+    const db = new LocalJournalDb('test-corrupted-avatar-missing');
+    let avatarFetchCount = 0;
+    const corruptedKth1 = new Uint8Array(4 + 32 + 12 + 20);
+    corruptedKth1.set([0x4b, 0x54, 0x48, 0x31], 0); // "KTH1" magic with invalid ciphertext
+
+    const remoteSnapshot: JournalSnapshot = {
+      schemaVersion: JOURNAL_SCHEMA_VERSION,
+      friends: [
+        {
+          id: 'f-bad-avatar',
+          firstName: 'Sam',
+          lastNameOrTag: null,
+          pinnedContext: '',
+          avatarKey: 'bad.webp',
+          avatarDriveFileId: 'drive-bad-avatar',
+          avatarMimeType: 'image/webp',
+          createdAt: '2026-11-28T10:00:00.000Z',
+          updatedAt: '2026-11-28T10:00:00.000Z',
+        },
+      ],
+      notes: [],
+      tombstones: [],
+    };
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?')) {
+        return new Response(
+          JSON.stringify({ files: [{ id: 'j-avatar', createdTime: '2026-11-01T00:00:00Z' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/files/j-avatar?fields=')) {
+        return new Response(JSON.stringify({ id: 'j-avatar', version: '1' }), { status: 200 });
+      }
+      if (url.includes('/files/j-avatar?alt=media')) {
+        return new Response(JSON.stringify(remoteSnapshot), { status: 200 });
+      }
+      if (url.includes('/files/drive-bad-avatar?alt=media')) {
+        avatarFetchCount += 1;
+        return new Response(corruptedKth1, {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ id: 'j-avatar', version: '1' }), { status: 200 });
+    });
+
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    await runDriveSyncCycle(db, 'tok', mockFetch);
+    expect(avatarFetchCount).toBe(1);
+    expect((await db.getSyncMeta()).missingAvatarDriveIds).toContain('drive-bad-avatar');
   });
 });

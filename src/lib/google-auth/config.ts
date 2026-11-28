@@ -1,12 +1,12 @@
 /**
  * @fileoverview Server-side Google OAuth 2.0 configuration reader for optional
- * Google Drive (`drive.file`) multi-device synchronization.
+ * Google Drive (`drive.appdata`) multi-device synchronization.
  */
 
-/** Specific Google Drive scope required by Kith (only files created by Kith). */
-export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-/** Minimal OAuth scopes: identity email + files created by Kith only (`drive.file`). */
-export const GOOGLE_DRIVE_SCOPES = `openid email ${GOOGLE_DRIVE_FILE_SCOPE}`;
+/** Specific Google Drive scope required by Kith (hidden app-private `appDataFolder` only). */
+export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+/** Minimal OAuth scopes: identity email + hidden Kith `appDataFolder` (`drive.appdata`). */
+export const GOOGLE_DRIVE_SCOPES = `openid email ${GOOGLE_DRIVE_APPDATA_SCOPE}`;
 /** Google API origin permitted in Content-Security-Policy `connect-src`. */
 export const GOOGLE_API_ORIGIN = 'https://www.googleapis.com';
 /** Minimum byte/character length required for `KITH_SESSION_SECRET`. */

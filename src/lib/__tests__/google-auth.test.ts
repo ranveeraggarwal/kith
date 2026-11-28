@@ -14,7 +14,7 @@ import { GET as startGet } from '@/app/api/auth/google/start/route';
 import { POST as tokenPost } from '@/app/api/auth/google/token/route';
 import {
   getGoogleOAuthConfig,
-  GOOGLE_DRIVE_FILE_SCOPE,
+  GOOGLE_DRIVE_APPDATA_SCOPE,
   GOOGLE_DRIVE_SCOPES,
 } from '@/lib/google-auth/config';
 import {
@@ -117,7 +117,7 @@ describe('Google OAuth config and hardened cookie sealing', () => {
     expect(await unsealOAuthState(TEST_SECRET, expiredState)).toBeNull();
   });
 
-  it('generates PKCE S256, checks drive.file scope, and compares strings in constant time', async () => {
+  it('generates PKCE S256, checks drive.appdata scope, and compares strings in constant time', async () => {
     const verifier = generatePkceVerifier();
     const challenge = await computePkceChallenge(verifier);
     expect(verifier.length).toBeGreaterThanOrEqual(43);
@@ -159,7 +159,7 @@ describe('Google OAuth hardened API routes', () => {
     expect(res.cookies.get(HTTPS_STATE_COOKIE)?.value.length).toBeGreaterThan(20);
   });
 
-  it('GET /callback rejects unchecked drive.file scope, protects state cookie from unauth errors, and completes valid PKCE exchange', async () => {
+  it('GET /callback rejects unchecked drive.appdata scope, protects state cookie from unauth errors, and completes valid PKCE exchange', async () => {
     stubGoogleEnv();
     const validState = await sealOAuthState(TEST_SECRET, {
       state: 'expected-state',
@@ -178,7 +178,7 @@ describe('Google OAuth hardened API routes', () => {
     expect(unauthErrRes.headers.get('location')).toContain('drive_error=invalid_state');
     expect(unauthErrRes.cookies.get(HTTPS_STATE_COOKIE)).toBeUndefined();
 
-    // Missing drive.file scope fails closed with scope_missing
+    // Missing drive.appdata scope fails closed with scope_missing
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
@@ -195,7 +195,7 @@ describe('Google OAuth hardened API routes', () => {
     expect(scopeMissingRes.headers.get('location')).toContain('drive_error=scope_missing');
     expect(scopeMissingRes.cookies.get(HTTPS_SESSION_COOKIE)).toBeUndefined();
 
-    // Valid grant with drive.file scope succeeds and sets __Host- session cookie
+    // Valid grant with drive.appdata scope succeeds and sets __Host- session cookie
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
@@ -203,7 +203,7 @@ describe('Google OAuth hardened API routes', () => {
             access_token: 'fresh-access',
             refresh_token: 'fresh-refresh',
             expires_in: 3600,
-            scope: `openid email ${GOOGLE_DRIVE_FILE_SCOPE}`,
+            scope: `openid email ${GOOGLE_DRIVE_APPDATA_SCOPE}`,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),

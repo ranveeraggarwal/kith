@@ -132,8 +132,8 @@ export function DriveSyncPopover({
       </div>
 
       <p className={styles.popoverMeta}>
-        Saved as readable JSON in your <strong>Kith Journal/</strong> folder (not end-to-end
-        encrypted). {formatLastSynced(snapshot.lastSyncedAt)}.
+        Stored in Kith&apos;s hidden Google Drive <strong>appDataFolder</strong> (invisible in Drive
+        UI, isolated from other apps, wrapped in AES-256-GCM). {formatLastSynced(snapshot.lastSyncedAt)}.
       </p>
 
       {snapshot.storageWarning !== null ? (

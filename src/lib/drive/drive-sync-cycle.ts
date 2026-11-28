@@ -1,18 +1,19 @@
 /**
- * @fileoverview Single atomic bidirectional Google Drive sync cycle executor:
- * canonical folder/file deduplication, targeted avatar upload linking,
- * single-transaction merge, revision-jump recovery, and delayed Trash cleanup.
+ * @fileoverview Single atomic bidirectional Google Drive (`appDataFolder`)
+ * sync cycle executor: seamless migration from legacy visible folders,
+ * AES-GCM wrapped avatar/journal sync, duplicate file reconciliation,
+ * revision-jump recovery, and 30-day delayed cleanup.
  */
 
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import {
+  APP_DATA_FOLDER_ID,
   downloadDriveJournal,
-  ensureKithDriveFolders,
   findDriveJournalFiles,
   uploadDriveJournal,
 } from '@/lib/drive/drive-api';
 import { DriveNotFoundError } from '@/lib/drive/drive-http';
-import { trashDriveFileBestEffort } from '@/lib/drive/drive-media-api';
+import { deleteAppDataFileBestEffort } from '@/lib/drive/drive-media-api';
 import {
   downloadMissingAvatarsBounded,
   reconcileSkippedRevisions,
@@ -36,7 +37,7 @@ export interface DriveSyncCycleResult {
   activeAvatarKeys: ReadonlySet<string>;
 }
 
-/** Runs one complete atomic pull-merge-push cycle against `Kith Journal/` in Google Drive. */
+/** Runs one complete atomic pull-merge-push cycle against Google Drive's hidden `appDataFolder`. */
 export async function runDriveSyncCycle(
   db: LocalJournalDb,
   accessToken: string,
@@ -46,38 +47,38 @@ export async function runDriveSyncCycle(
   const { signal, onJournalMerged } = options;
   const initialMeta = await db.getSyncMeta();
 
-  // 1. Always discover canonical oldest folders so concurrent setup never split-brains.
-  const folders = await ensureKithDriveFolders(accessToken, fetchImpl, signal);
-  await db.updateSyncMeta({ folderId: folders.folderId, avatarsFolderId: folders.avatarsFolderId });
+  // 1. Discover canonical journal.json (and any concurrent duplicates) inside appDataFolder first.
+  //    Running this before local migration/avatar uploads ensures an expired or legacy drive.file
+  //    token fails fast (401/403) without mutating IndexedDB.
+  const journalFiles = await findDriveJournalFiles(accessToken, fetchImpl, signal);
 
-  if (folders.createdAvatarsFolder && initialMeta.avatarsFolderId !== null) {
+  // Seamless migration: if previously synced to a visible Drive folder, re-upload avatars into appDataFolder.
+  const migratedFromVisibleFolder =
+    initialMeta.folderId !== null && initialMeta.folderId !== APP_DATA_FOLDER_ID;
+  if (migratedFromVisibleFolder) {
     await db.resetAvatarDriveLinks();
+    await db.updateSyncMeta({
+      folderId: APP_DATA_FOLDER_ID,
+      avatarsFolderId: APP_DATA_FOLDER_ID,
+      journalFileId: null,
+      dirty: true,
+    });
   }
 
-  // 2. Upload referenced dirty local avatars and atomically patch friend.avatarDriveFileId.
-  const linkedAvatars = await uploadAndLinkDirtyAvatars(
-    db,
-    accessToken,
-    folders.avatarsFolderId,
-    fetchImpl,
-    signal,
-  );
-
-  // 3. Discover canonical journal.json (and any duplicate journal files across duplicate folders).
-  const allRootIds = [folders.folderId, ...folders.duplicateFolderIds];
-  const journalFiles = await findDriveJournalFiles(accessToken, allRootIds, fetchImpl, signal);
+  // 2. Upload referenced dirty local avatars (AES-GCM wrapped) and atomically link Drive IDs.
+  const linkedAvatars = await uploadAndLinkDirtyAvatars(db, accessToken, fetchImpl, signal);
 
   let nextJournalFileId = journalFiles.primaryFileId;
   let remoteDataArrived = false;
-  let avatarIdsReadyToTrash: string[] = [];
-  // Read initial local snapshot and writeSeq in a single transaction (closes first-upload race).
+  let avatarIdsReadyToDelete: string[] = [];
   const initialRead = await db.readSnapshotWithSeq();
   let finalSnapshot = initialRead.snapshot;
   let syncWriteSeq = initialRead.writeSeq;
   let serverDateIso = new Date().toISOString();
   const syncLocalIso = new Date().toISOString();
-  let mustUpload = initialMeta.dirty || linkedAvatars;
+  let mustUpload = initialMeta.dirty || linkedAvatars || migratedFromVisibleFolder;
 
+  const mergedDuplicateFileIds: string[] = [];
   for (const dupId of journalFiles.duplicateFileIds) {
     try {
       const dupDownloaded = await downloadDriveJournal(accessToken, dupId, fetchImpl, signal);
@@ -93,8 +94,9 @@ export async function runDriveSyncCycle(
         remoteDataArrived = true;
       }
       mustUpload = true;
+      mergedDuplicateFileIds.push(dupId);
     } catch {
-      // Skip unreadable duplicates rather than blocking canonical sync.
+      // Preserve unreadable/failed duplicates untouched so no edits are permanently lost.
     }
   }
 
@@ -115,7 +117,7 @@ export async function runDriveSyncCycle(
       );
       finalSnapshot = atomic.result.merged;
       syncWriteSeq = atomic.writeSeq;
-      avatarIdsReadyToTrash = atomic.result.avatarDriveIdsReadyToTrash;
+      avatarIdsReadyToDelete = atomic.result.avatarDriveIdsReadyToTrash;
       if (atomic.result.localChanged) {
         remoteDataArrived = true;
       }
@@ -141,7 +143,6 @@ export async function runDriveSyncCycle(
       try {
         const uploaded = await uploadDriveJournal(
           accessToken,
-          folders.folderId,
           nextJournalFileId,
           finalSnapshot,
           fetchImpl,
@@ -187,12 +188,8 @@ export async function runDriveSyncCycle(
     }
   }
 
-  for (const dupId of [
-    ...journalFiles.duplicateFileIds,
-    ...folders.duplicateAvatarsFolderIds,
-    ...folders.duplicateFolderIds,
-  ]) {
-    await trashDriveFileBestEffort(accessToken, dupId, fetchImpl, signal);
+  for (const dupId of mergedDuplicateFileIds) {
+    await deleteAppDataFileBestEffort(accessToken, dupId, fetchImpl, signal);
   }
 
   const activeAvatarKeys = new Set(
@@ -218,15 +215,16 @@ export async function runDriveSyncCycle(
     remoteDataArrived = true;
   }
 
-  for (const trashId of avatarIdsReadyToTrash) {
-    await trashDriveFileBestEffort(accessToken, trashId, fetchImpl, signal);
+  // Delete orphaned avatars past the 30-day grace window in appDataFolder.
+  for (const deleteId of avatarIdsReadyToDelete) {
+    await deleteAppDataFileBestEffort(accessToken, deleteId, fetchImpl, signal);
   }
 
   const syncedAt = serverDateIso;
   const nextMissingIds = Array.from(new Set([...knownMissing, ...newlyMissingIds]));
   const finalMeta = await db.clearDirtyIfSeqEquals(syncWriteSeq, {
-    folderId: folders.folderId,
-    avatarsFolderId: folders.avatarsFolderId,
+    folderId: APP_DATA_FOLDER_ID,
+    avatarsFolderId: APP_DATA_FOLDER_ID,
     journalFileId: nextJournalFileId,
     lastSyncedAt: syncedAt,
     lastSyncedLocalAt: syncLocalIso,

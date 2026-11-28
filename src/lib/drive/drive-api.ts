@@ -1,43 +1,35 @@
 /**
  * @fileoverview Direct browser-to-Google-Drive REST v3 API client scoped to
- * `drive.file`, managing canonical `Kith Journal/` folders and version-aware
- * `journal.json` download/upload (with automatic resumable upload >2 MB).
+ * `drive.appdata` (`appDataFolder`), storing `journal.json` wrapped in a
+ * fresh AES-256-GCM random-key-in-file envelope (with resumable upload >2 MB).
  */
 
 import {
+  openJournalEnvelope,
+  sealJournalEnvelope,
+} from '@/lib/drive/drive-envelope';
+import {
+  APP_DATA_FOLDER_ID,
   buildMultipartBody,
-  createDriveFolder,
   DRIVE_FILES_URL,
   DRIVE_UPLOAD_URL,
   driveFetch,
   DriveNotFoundError,
   DriveUnauthorizedError,
-  FOLDER_MIME,
   isDriveFileSummary,
   queryMatchingFiles,
 } from '@/lib/drive/drive-http';
 import { uploadJournalResumable } from '@/lib/drive/drive-media-api';
-import { JournalCorruptedError, parseJournalSnapshot } from '@/lib/drive/journal-types';
+import { JournalCorruptedError } from '@/lib/drive/journal-types';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
-export { DriveUnauthorizedError };
+export { APP_DATA_FOLDER_ID, DriveUnauthorizedError };
 
-const ROOT_FOLDER_NAME = 'Kith Journal';
-const AVATARS_FOLDER_NAME = 'avatars';
 const JOURNAL_FILE_NAME = 'journal.json';
 const UPLOAD_TIMEOUT_MS = 30_000;
 const RESUMABLE_UPLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024;
 
-/** Resolved canonical Google Drive folder IDs plus any concurrent duplicates found. */
-export interface DriveFolderResolution {
-  folderId: string;
-  avatarsFolderId: string;
-  duplicateFolderIds: string[];
-  duplicateAvatarsFolderIds: string[];
-  createdAvatarsFolder: boolean;
-}
-
-/** Resolved canonical `journal.json` file ID plus any duplicate copies. */
+/** Resolved canonical `journal.json` file ID in `appDataFolder` plus any duplicates. */
 export interface DriveJournalFileResolution {
   primaryFileId: string | null;
   duplicateFileIds: string[];
@@ -80,80 +72,29 @@ function parseServerDateIso(response: Response): string {
   return new Date().toISOString();
 }
 
-/** Finds or creates canonical oldest `Kith Journal/` and `avatars/` folders in Drive. */
-export async function ensureKithDriveFolders(
-  accessToken: string,
-  fetchImpl: typeof fetch = fetch,
-  signal?: AbortSignal,
-): Promise<DriveFolderResolution> {
-  const rootMatches = await queryMatchingFiles(
-    accessToken,
-    `mimeType = '${FOLDER_MIME}' and trashed = false and appProperties has { key='kithRole' and value='root' }`,
-    fetchImpl,
-    signal,
-  );
-  const folderId =
-    rootMatches.length > 0
-      ? rootMatches[0].id
-      : await createDriveFolder(accessToken, ROOT_FOLDER_NAME, 'root', undefined, fetchImpl, signal);
-  const duplicateFolderIds = rootMatches.slice(1).map((file) => file.id);
-
-  const avatarMatches = await queryMatchingFiles(
-    accessToken,
-    `mimeType = '${FOLDER_MIME}' and trashed = false and '${folderId}' in parents and appProperties has { key='kithRole' and value='avatars' }`,
-    fetchImpl,
-    signal,
-  );
-  const createdAvatarsFolder = avatarMatches.length === 0;
-  const avatarsFolderId =
-    avatarMatches.length > 0
-      ? avatarMatches[0].id
-      : await createDriveFolder(
-          accessToken,
-          AVATARS_FOLDER_NAME,
-          'avatars',
-          folderId,
-          fetchImpl,
-          signal,
-        );
-  const duplicateAvatarsFolderIds = avatarMatches.slice(1).map((file) => file.id);
-
-  return {
-    folderId,
-    avatarsFolderId,
-    duplicateFolderIds,
-    duplicateAvatarsFolderIds,
-    createdAvatarsFolder,
-  };
-}
-
-/** Locates all non-trashed `journal.json` files across canonical and duplicate folders. */
+/** Locates all Kith `journal.json` files inside hidden `appDataFolder`, picking the oldest. */
 export async function findDriveJournalFiles(
   accessToken: string,
-  folderIds: readonly string[],
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<DriveJournalFileResolution> {
-  const parentClause = folderIds.map((id) => `'${id}' in parents`).join(' or ');
   const matches = await queryMatchingFiles(
     accessToken,
-    `trashed = false and (${parentClause}) and appProperties has { key='kithRole' and value='journal' }`,
+    `trashed = false and appProperties has { key='kithRole' and value='journal' }`,
     fetchImpl,
     signal,
   );
   if (matches.length === 0) {
     return { primaryFileId: null, duplicateFileIds: [] };
   }
-  const canonicalFolderId = folderIds[0];
-  const inCanonical = matches.filter((file) => file.parents?.includes(canonicalFolderId) ?? true);
-  const primary = inCanonical[0] ?? matches[0];
+  const primary = matches[0];
   return {
     primaryFileId: primary.id,
-    duplicateFileIds: matches.filter((file) => file.id !== primary.id).map((file) => file.id),
+    duplicateFileIds: matches.slice(1).map((file) => file.id),
   };
 }
 
-/** Downloads `journal.json` metadata (`version`, `headRevisionId`) and validated JSON snapshot. */
+/** Downloads `journal.json` from `appDataFolder`, decrypting and validating its envelope. */
 export async function downloadDriveJournal(
   accessToken: string,
   fileId: string,
@@ -188,7 +129,7 @@ export async function downloadDriveJournal(
     const metaJson: unknown = await metaRes.json().catch(() => null);
     if (isDriveFileSummary(metaJson)) {
       if (metaJson.trashed === true) {
-        throw new DriveNotFoundError('Google Drive journal file is in Trash.');
+        throw new DriveNotFoundError('Google Drive journal file is unavailable.');
       }
       version = parseVersionNumber(metaJson.version);
       headRevisionId = typeof metaJson.headRevisionId === 'string' ? metaJson.headRevisionId : null;
@@ -202,26 +143,36 @@ export async function downloadDriveJournal(
     throw new JournalCorruptedError('Google Drive journal.json contains invalid JSON syntax.');
   }
   return {
-    snapshot: parseJournalSnapshot(raw),
+    snapshot: await openJournalEnvelope(raw),
     version,
     headRevisionId,
     serverDateIso: parseServerDateIso(mediaRes),
   };
 }
 
-/** Creates or updates `Kith Journal/journal.json` (resumable >2 MB) and returns version metadata. */
+/**
+ * Encrypts `snapshot` into an AES-256-GCM envelope and creates or updates
+ * `journal.json` inside `appDataFolder` (resumable upload >2 MB).
+ */
 export async function uploadDriveJournal(
   accessToken: string,
-  folderId: string,
   existingFileId: string | null,
   snapshot: JournalSnapshot,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<UploadedDriveJournalResult> {
-  const jsonText = JSON.stringify(snapshot);
+  const envelope = await sealJournalEnvelope(snapshot);
+  const jsonText = JSON.stringify(envelope);
   const encoded = new TextEncoder().encode(jsonText);
   if (encoded.byteLength > RESUMABLE_UPLOAD_THRESHOLD_BYTES) {
-    return uploadJournalResumable(accessToken, folderId, existingFileId, encoded, fetchImpl, signal);
+    return uploadJournalResumable(
+      accessToken,
+      APP_DATA_FOLDER_ID,
+      existingFileId,
+      encoded,
+      fetchImpl,
+      signal,
+    );
   }
 
   if (existingFileId !== null) {
@@ -254,7 +205,7 @@ export async function uploadDriveJournal(
   const { body, contentType } = buildMultipartBody(
     {
       name: JOURNAL_FILE_NAME,
-      parents: [folderId],
+      parents: [APP_DATA_FOLDER_ID],
       mimeType: 'application/json',
       appProperties: { kithRole: 'journal' },
     },

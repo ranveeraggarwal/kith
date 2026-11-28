@@ -1,6 +1,6 @@
 # Kith — Product & Technical Specification
 
-**Kith** is a mobile-first, local-first personal relationship journal built with **Next.js (App Router + TypeScript)**, **Vanilla CSS**, **TipTap**, **IndexedDB**, and optional **Google Drive (`drive.file`)** multi-device sync.
+**Kith** is a mobile-first, local-first personal relationship journal built with **Next.js (App Router + TypeScript)**, **Vanilla CSS**, **TipTap**, **IndexedDB**, and optional **Google Drive (`drive.appdata`)** multi-device sync.
 
 All code implementing this specification **must** follow [docs/AGENTS.md](./AGENTS.md) and the Google TypeScript and HTML/CSS Style Guides.
 
@@ -14,13 +14,13 @@ All code implementing this specification **must** follow [docs/AGENTS.md](./AGEN
    - Opening `/` loads immediately into the user's local IndexedDB journal (`kith-local-journal-v1`) with zero sign-up wall and full offline support.
    - Legacy `/login` links redirect safely to `/` (or their validated `?next=` path).
    - **Optional Multi-Device Sync**: When `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `KITH_SESSION_SECRET` are configured, the top header displays **Connect Google Drive** (`id="connect-drive-button"`).
-   - Clicking **Connect Google Drive** starts OAuth 2.0 + PKCE (`/api/auth/google/start` → `/api/auth/google/callback`) requesting `openid email https://www.googleapis.com/auth/drive.file`, sealing the refresh session in an `AES-256-GCM` encrypted `HttpOnly` cookie (`kith_google_session`).
-   - Once connected, the browser syncs directly to a visible **`Kith Journal/`** folder in the user's Google Drive (`journal.json` + `avatars/*`) using short-lived access tokens minted by `/api/auth/google/token`. No user journal data is stored on Kith's server.
+   - Clicking **Connect Google Drive** starts OAuth 2.0 + PKCE (`/api/auth/google/start` → `/api/auth/google/callback`) requesting `openid email https://www.googleapis.com/auth/drive.appdata`, sealing the refresh session in an `AES-256-GCM` encrypted `HttpOnly` cookie (`kith_google_session`).
+   - Once connected, the browser syncs directly to Kith's hidden **`appDataFolder`** in the user's Google Drive (AES-256-GCM sealed `journal.json` + encrypted `<id>.bin` avatars) using short-lived access tokens minted by `/api/auth/google/token`. No user journal data is stored on Kith's server, and third-party Drive apps cannot access `appDataFolder`.
    - Disconnecting (`POST /api/auth/google/disconnect`) revokes the refresh token best-effort and clears the session cookie while leaving the local IndexedDB journal intact.
 
 2. **Home Screen Friend Directory (`/`)**:
    - Displays a scannable list of friends. Each row shows:
-     - **Avatar** (`44px` circle): Uploaded friend photo (cached locally in IndexedDB and synced to `Kith Journal/avatars/`) or a deterministic warm-toned initials circle.
+     - **Avatar** (`44px` circle): Uploaded friend photo (cached locally in IndexedDB and synced encrypted to Drive `appDataFolder`) or a deterministic warm-toned initials circle.
      - **Display Name**: **First Name** in primary ink, followed by an optional muted `· {lastNameOrTag}` disambiguator (for example, `Alex · Running club` or `Alex · Chen`) so friends sharing a first name stay distinct.
      - **Recency Badge**: `# days ago` since the most recent note where `isMeetup === true` (`Met today`, `1 day ago`, `14 days ago`, or `No meetups yet`).
      - **Note Count**: Subtle count label (`1 note`, `6 notes`).
@@ -76,11 +76,11 @@ Include these exact HTML `id` attributes so automated tests and QA scripts can l
 - Object stores: `friends` (`id`), `notes` (`id`), `tombstones` (`compoundKey = "${kind}:${id}"`), `avatars` (`key`), `meta` (`key = 'sync'`).
 - Automatically falls back to in-memory storage when `indexedDB` is unavailable (SSR, Vitest, or restricted private-browsing contexts).
 
-### 3.2 Google Drive Folder Layout (`drive.file` scope)
-- Root folder: **`Kith Journal/`** (tagged with `appProperties.kithRole = 'root'` so renaming the folder in Drive never breaks sync).
-  - **`journal.json`** (`appProperties.kithRole = 'journal'`): `{ schemaVersion: 1, friends: StoredFriend[], notes: Note[], tombstones: DeletedTombstone[] }`.
-  - **`avatars/`** (`appProperties.kithRole = 'avatars'`): resized `<= 256px` WebP/JPEG/PNG friend avatar files referenced by `avatarDriveFileId`.
-- Multi-device sync (`src/lib/drive/journal-merge.ts`) deterministically merges local and remote snapshots by per-record `updatedAt`, propagates deletes via 90-day tombstones (cascading deleted friends to their notes), and cleans up orphaned remote avatar files best-effort.
+### 3.2 Google Drive Storage Layout (`drive.appdata` scope)
+- Hidden app-private space: **`appDataFolder`** (invisible in Drive UI, excluded from Drive search, and isolated from other OAuth apps and AI agents).
+  - **`journal.json`** (`appProperties.kithRole = 'journal'`): AES-256-GCM envelope (`{ format: 'kith-envelope', v: 1, k, iv, ct }`) with a fresh random 256-bit key per upload wrapping `{ schemaVersion: 1, friends: StoredFriend[], notes: Note[], tombstones: DeletedTombstone[] }`.
+  - **`<uuid>.bin`** (`appProperties.kithRole = 'avatar'`): `KTH1 || key || iv || ciphertext` AES-256-GCM sealed `<= 256px` WebP/JPEG/PNG friend avatar binaries referenced by `avatarDriveFileId`.
+- Multi-device sync (`src/lib/drive/journal-merge.ts`) deterministically merges local and remote snapshots by per-record `updatedAt`, propagates deletes via 90-day tombstones (cascading deleted friends to their notes), and cleans up orphaned remote avatar files after a 30-day grace window via `DELETE`.
 
 ---
 
@@ -252,14 +252,14 @@ Because notes are rendered via `dangerouslySetInnerHTML`, `sanitizeNoteHtml(rawH
 ### 5.3 Avatar Image Resizing & Initials Fallback (`src/lib/avatar-image.ts`)
 
 - When a user selects an image file in `FriendFormModal`, resize it on an HTML5 `<canvas>` to fit within a `256 × 256` square (center-cropped square) encoded as `image/webp` (or `image/jpeg` fallback) at `0.85` quality.
-- Save the resized `Blob` directly into IndexedDB (`AVATARS_STORE`), hydrate displayable `blob:` URLs via `AvatarBlobUrlCache`, and—when Google Drive sync is connected—upload dirty avatars into `Kith Journal/avatars/` and link `avatarDriveFileId` atomically on surviving friends.
+- Save the resized `Blob` directly into IndexedDB (`AVATARS_STORE`), hydrate displayable `blob:` URLs via `AvatarBlobUrlCache`, and—when Google Drive sync is connected—upload dirty avatars encrypted into Drive `appDataFolder` and link `avatarDriveFileId` atomically on surviving friends.
 - When `avatarUrl` is `null`, `FriendAvatar` computes deterministic warm background/foreground pairs by hashing `friend.id` into a curated 6-swatch palette (Terracotta, Sage, Ochre, Slate, Plum, Siena).
 
 ### 5.4 Privacy, Conflict Resolution & Backup Semantics
 
-- **Plaintext Google Drive storage (not E2EE):** `Kith Journal/journal.json` and `Kith Journal/avatars/*` are stored as readable JSON and image files in the user's own Google Drive (with `drive.file` least-privilege scope). Optional client-side passphrase encryption can be layered on later as an opt-in.
-- **Conflict resolution & tombstones:** Records merge deterministically per item using monotonic timestamps with commutative tie-breaking; concurrent Drive `PATCH` writes are detected via Drive's `version` / Revisions API and reconciled; deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark; orphaned Drive avatars wait 30 days before moving to Google Drive Trash.
-- **Portable JSON backup:** Users can export and import a portable `journal.json` backup directly from the header menu even without connecting Google Drive.
+- **Hidden `appDataFolder` + AES-256-GCM envelopes:** `journal.json` and avatar `<id>.bin` files live in Google Drive's app-private `appDataFolder` (`drive.appdata` scope, invisible to users and inaccessible to third-party Drive apps/AI agents) and are additionally wrapped in AES-256-GCM envelopes with a fresh random 256-bit key per upload so no readable plaintext journal text or raw image bytes sit in Drive storage.
+- **Conflict resolution & tombstones:** Records merge deterministically per item using monotonic timestamps with commutative tie-breaking; concurrent Drive `PATCH` writes are detected via Drive's `version` / Revisions API and reconciled; deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark; orphaned Drive avatars wait 30 days before permanent deletion via `DELETE`.
+- **Portable JSON backup:** Users can export and import a portable `journal.json` backup directly from the header menu even without connecting Google Drive (import accepts both plaintext and envelope-sealed backups).
 
 ---
 

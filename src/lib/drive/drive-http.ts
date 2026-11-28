@@ -1,11 +1,12 @@
 /**
- * @fileoverview Low-level HTTP, retry/backoff, timeout, query, folder, and
- * multipart upload primitives for Google Drive REST v3 API calls.
+ * @fileoverview Low-level HTTP, retry/backoff, timeout, query, and multipart
+ * upload primitives for Google Drive REST v3 (`appDataFolder`) API calls.
  */
 
 export const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 export const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
-export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+/** Built-in Google Drive parent/space alias for the hidden app-private folder. */
+export const APP_DATA_FOLDER_ID = 'appDataFolder';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RETRY_ATTEMPTS = 3;
@@ -27,10 +28,10 @@ export class DriveQuotaExceededError extends Error {
   }
 }
 
-/** Error thrown when Google Drive reports `insufficientPermissions` (`drive.file` unchecked). */
+/** Error thrown when Google Drive reports `insufficientPermissions` (`drive.appdata` missing). */
 export class DriveInsufficientScopeError extends Error {
   constructor() {
-    super('Google Drive permission is missing. Reconnect and allow Google Drive file access.');
+    super('Google Drive app data permission is missing. Reconnect and allow Kith app data access.');
     this.name = 'DriveInsufficientScopeError';
   }
 }
@@ -197,7 +198,7 @@ export async function queryMatchingFiles(
     fields: 'files(id,name,createdTime,parents)',
     orderBy: 'createdTime asc',
     pageSize: '20',
-    spaces: 'drive',
+    spaces: APP_DATA_FOLDER_ID,
   });
   const response = await driveFetch(
     `${DRIVE_FILES_URL}?${params.toString()}`,
@@ -218,74 +219,6 @@ export async function queryMatchingFiles(
       const timeCmp = (a.createdTime ?? '').localeCompare(b.createdTime ?? '');
       return timeCmp !== 0 ? timeCmp : a.id.localeCompare(b.id);
     });
-}
-
-/** Creates a Google Drive folder tagged with `appProperties.kithRole`. */
-export async function createDriveFolder(
-  accessToken: string,
-  name: string,
-  role: 'root' | 'avatars',
-  parentId?: string,
-  fetchImpl: typeof fetch = fetch,
-  signal?: AbortSignal,
-): Promise<string> {
-  const metadata: Record<string, unknown> = {
-    name,
-    mimeType: FOLDER_MIME,
-    appProperties: { kithRole: role },
-  };
-  if (parentId !== undefined) {
-    metadata.parents = [parentId];
-  }
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}?fields=id`,
-    accessToken,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(metadata),
-      signal,
-    },
-    fetchImpl,
-  );
-  if (!response.ok) {
-    throw new Error(`Could not create Google Drive folder (${response.status}).`);
-  }
-  const json: unknown = await response.json();
-  if (!isDriveFileSummary(json)) {
-    throw new Error('Google Drive did not return a folder ID.');
-  }
-  return json.id;
-}
-
-/** Returns `true` when a Drive file exists, is not trashed, and matches optional parent. */
-export async function driveFileExists(
-  accessToken: string,
-  fileId: string,
-  fetchImpl: typeof fetch = fetch,
-  expectedParentId?: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,trashed,parents`,
-    accessToken,
-    { signal },
-    fetchImpl,
-  );
-  if (response.status === 404) {
-    return false;
-  }
-  if (!response.ok) {
-    throw new Error(`Could not check Google Drive file (${response.status}).`);
-  }
-  const json: unknown = await response.json();
-  if (!isDriveFileSummary(json) || json.trashed === true) {
-    return false;
-  }
-  if (expectedParentId !== undefined && Array.isArray(json.parents)) {
-    return json.parents.includes(expectedParentId);
-  }
-  return true;
 }
 
 /** Builds a `multipart/related` request body combining JSON metadata and binary content. */

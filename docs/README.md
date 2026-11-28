@@ -2,7 +2,7 @@
 
 **Kith** is a mobile-first, local-first Progressive Web App (PWA) for keeping warm, chronological notes about your friends every time you meet them—so you can pull up context in 30 seconds before your next catch-up.
 
-There is **no central database**: your journal lives in your browser's IndexedDB for instant offline access and optionally syncs directly to a visible `Kith Journal/` folder in **your own Google Drive** (`drive.file` scope).
+There is **no central database**: your journal lives in your browser's IndexedDB for instant offline access and optionally syncs directly to Kith's hidden app-private folder (`appDataFolder`, `drive.appdata` scope) in **your own Google Drive**, sealed in AES-256-GCM envelopes.
 
 For the full product architecture, TypeScript contracts, and design tokens, see [PROJECT.md](./PROJECT.md). For coding standards and Google Style Guide rules, see [AGENTS.md](./AGENTS.md).
 
@@ -14,9 +14,9 @@ For the full product architecture, TypeScript contracts, and design tokens, see 
    - Opens immediately with zero sign-up wall—friends, notes, and resized avatars are stored in browser IndexedDB (`kith-local-journal-v1`) for instant offline reads and writes.
    - View every friend with their **avatar** (uploaded photo or deterministic warm-toned initials badge), **first name** (plus optional tag such as `Alex · Work`), and **`# days ago` since you last met**.
    - Sort by **Most Recent**, **Longest Ago**, or **Most Notes**, and filter instantaneously across names, tags, pinned context, and note bodies with snippet previews.
-2. **Optional Multi-Device Google Drive Sync (`drive.file`)**:
-   - Click **Connect Google Drive** in the header to sign in with Google (`openid email` + non-sensitive `drive.file` scope—Kith can only access files it creates).
-   - Syncs `Kith Journal/journal.json` and `Kith Journal/avatars/*` directly from your browser to your own Google Drive, merging edits across devices via per-record `updatedAt` timestamps and 90-day deletion tombstones.
+2. **Optional Multi-Device Google Drive Sync (`drive.appdata`)**:
+   - Click **Connect Google Drive** in the header to sign in with Google (`openid email` + non-sensitive `drive.appdata` scope—Kith can only access its own hidden `appDataFolder`, isolated from other apps and Drive search).
+   - Syncs AES-256-GCM sealed `journal.json` and avatar binaries directly from your browser to your own Google Drive, merging edits across devices via per-record `updatedAt` timestamps and 90-day deletion tombstones.
    - Server-assisted OAuth 2.0 + PKCE stores the Google refresh token in an `AES-256-GCM` encrypted `HttpOnly` cookie so installed mobile PWAs stay silently synced across sessions without storing user data on Kith's server.
 3. **Friend Profile, Pinned Context & TipTap Note Editor (`/friends/[id]`)**:
    - Inline-editable **Pinned Context** card for evergreen details, chronological note timeline (**Newest First** / **Oldest First**), rich-text formatting (**Bold**, **Italic**, **Underline**, **Bullet Lists**, **Numbered Lists**), editable meetup date + **"Counts as meetup"** toggle, and debounced `localStorage` draft recovery.
@@ -32,8 +32,8 @@ For the full product architecture, TypeScript contracts, and design tokens, see 
 | **Typography** | `Newsreader` (serif) + `Plus Jakarta Sans` (sans) | Loaded via `next/font/google` with zero layout shift. |
 | **Rich Text** | TipTap (`@tiptap/react` + StarterKit + Underline) | Reliable mobile selection and formatting toolbar across iOS Safari and Android Chrome. |
 | **Local Persistence** | IndexedDB (`LocalJournalDb`) | Instant offline-first reads/writes and local avatar blob caching with zero backend database. |
-| **Multi-Device Sync** | Google OAuth 2.0 (PKCE) + Google Drive REST v3 (`drive.file`) | Each user owns their own `Kith Journal/` folder in Google Drive; zero shared multi-tenant DB. |
-| **Testing** | Vitest + Playwright | Fast unit tests for merge logic, OAuth cookie sealing, Drive sync, and domain helpers, plus Playwright E2E browser checks. |
+| **Multi-Device Sync** | Google OAuth 2.0 (PKCE) + Google Drive REST v3 (`drive.appdata`) | Each user owns their own hidden `appDataFolder` in Google Drive with AES-256-GCM envelopes; zero shared multi-tenant DB. |
+| **Testing** | Vitest + Playwright | Fast unit tests for merge logic, envelope encryption, OAuth cookie sealing, Drive sync, and domain helpers, plus Playwright E2E browser checks. |
 
 ---
 
@@ -95,8 +95,8 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith opens stra
 
 1. In [Google Cloud Console](https://console.cloud.google.com/):
    - Enable the **Google Drive API**.
-   - Configure the **OAuth consent screen** with scopes `openid`, `email`, and `https://www.googleapis.com/auth/drive.file` (non-sensitive scope).
-   - **Important — Publish to "In production":** While an External OAuth consent screen remains in **Testing** mode, Google forcibly revokes all refresh tokens after **7 days** (triggering weekly `reauth_required` prompts) and restricts sign-in to manually allowlisted test users. Because `drive.file` is a non-sensitive scope, publishing to **In production** requires only standard brand verification (verified domain + hosted `/privacy` and `/terms` pages, both shipped in `src/app/`).
+   - Configure the **OAuth consent screen** with scopes `openid`, `email`, and `https://www.googleapis.com/auth/drive.appdata` (non-sensitive scope).
+   - **Important — Publish to "In production":** While an External OAuth consent screen remains in **Testing** mode, Google forcibly revokes all refresh tokens after **7 days** (triggering weekly `reauth_required` prompts) and restricts sign-in to manually allowlisted test users. Because `drive.appdata` is a non-sensitive scope, publishing to **In production** requires only standard brand verification (verified domain + hosted `/privacy` and `/terms` pages, both shipped in `src/app/`).
    - Create an **OAuth 2.0 Client ID** (Web application) and add `http://localhost:3000/api/auth/google/callback` under **Authorized redirect URIs**.
 2. Copy `.env.example` to `.env.local`:
    ```bash
@@ -111,8 +111,8 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith opens stra
 
 ### Security, Privacy & Sync Notes
 
-- **Plaintext Google Drive files (not E2EE):** `Kith Journal/journal.json` and `Kith Journal/avatars/*` are stored as readable JSON and image files in the user's own Google Drive rather than end-to-end encrypted. During sync, the browser requests a short-lived Google access token over same-origin `POST /api/auth/google/token` (protected by `__Host-` HTTP-only AES-256-GCM cookies, Fetch Metadata CSRF checks, strict per-request nonce CSP, and strict allowlist HTML sanitization). Optional client-side passphrase encryption can be re-introduced later as an opt-in.
-- **Per-record conflict resolution & 90-day tombstones:** Concurrent edits resolve per record using monotonic timestamps with deterministic tie-breaking (whole friend record wins on concurrent edits to different fields of the same friend). Deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark so dormant devices reconnecting later do not resurrect deleted items. Orphaned Drive avatars wait 30 days before moving to Google Drive Trash.
+- **Hidden `appDataFolder` + AES-256-GCM envelopes:** Synced files are stored exclusively in Google Drive's hidden `appDataFolder` (`drive.appdata` scope—invisible in Drive UI, excluded from Drive search, and isolated from other apps/AI agents) and wrapped in per-write AES-256-GCM envelopes so no readable friend names, notes, or raw images sit in Drive. Because the random per-file key is embedded inside the envelope for passwordless sync, this provides strong app isolation and non-plaintext storage rather than passphrase-protected zero-knowledge E2EE against Google itself.
+- **Per-record conflict resolution & 90-day tombstones:** Concurrent edits resolve per record using monotonic timestamps with deterministic tie-breaking (whole friend record wins on concurrent edits to different fields of the same friend). Deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark so dormant devices reconnecting later do not resurrect deleted items. Orphaned Drive avatars wait 30 days before deletion from `appDataFolder`.
 - **Local JSON backup:** Users running in local-only mode (or before clearing browser data) can click **Local** (or the Drive sync menu) to **Export JSON** or **Import JSON** at any time.
 
 ---

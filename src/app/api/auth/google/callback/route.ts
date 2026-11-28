@@ -1,7 +1,7 @@
 /**
  * @fileoverview Handles the Google OAuth 2.0 callback, verifying constant-time
- * PKCE state, enforcing granted `drive.file` scope, revoking superseded tokens,
- * and sealing the session in an AES-256-GCM HTTP-only cookie.
+ * PKCE state, enforcing granted `drive.appdata` scope, revoking superseded
+ * tokens, and sealing the session in an AES-256-GCM HTTP-only cookie.
  */
 
 import { NextResponse } from 'next/server';

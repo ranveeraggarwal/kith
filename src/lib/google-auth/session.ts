@@ -3,7 +3,7 @@
  * scope validation, and sealed HTTP-only cookie payload types and guards.
  */
 
-import { GOOGLE_DRIVE_FILE_SCOPE } from '@/lib/google-auth/config';
+import { GOOGLE_DRIVE_APPDATA_SCOPE } from '@/lib/google-auth/config';
 import type { GoogleOAuthConfig } from '@/lib/google-auth/config';
 import { sealJsonCookie, unsealJsonCookie } from '@/lib/google-auth/cookie-crypto';
 
@@ -80,13 +80,13 @@ export function buildGoogleCookieOptions(
   };
 }
 
-/** Returns `true` when the OAuth `scope` string includes `drive.file`. */
+/** Returns `true` when the OAuth `scope` string includes `drive.appdata`. */
 export function hasRequiredDriveScope(scope: string): boolean {
   const scopes = scope
     .split(/\s+/)
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
-  return scopes.includes(GOOGLE_DRIVE_FILE_SCOPE);
+  return scopes.includes(GOOGLE_DRIVE_APPDATA_SCOPE);
 }
 
 function isGoogleSessionPayload(value: unknown): value is GoogleSessionPayload {

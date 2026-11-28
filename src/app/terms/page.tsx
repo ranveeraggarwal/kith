@@ -19,7 +19,7 @@ export default function TermsPage(): ReactElement {
           <p>
             <strong>Kith</strong> is provided as-is for personal friendship journaling. You retain
             full ownership and responsibility for all content saved in your browser or synced to
-            your personal Google Drive <code>Kith Journal/</code> folder.
+            Kith&apos;s hidden app data folder in your personal Google Drive.
           </p>
           <p>
             Because Kith operates with zero server-side database, you are responsible for keeping

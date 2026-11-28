@@ -1,7 +1,7 @@
 /**
  * @fileoverview Initiates Google OAuth 2.0 + PKCE sign-in for Google Drive
- * (`drive.file`) sync, sealing CSRF state, redirect URI, and PKCE verifier in
- * an AES-256-GCM HTTP-only cookie.
+ * (`drive.appdata`) sync, sealing CSRF state, redirect URI, and PKCE verifier
+ * in an AES-256-GCM HTTP-only cookie.
  */
 
 import { NextResponse } from 'next/server';
@@ -29,7 +29,7 @@ import {
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 
-/** Redirects the browser to Google OAuth consent with PKCE S256 and `drive.file` scope. */
+/** Redirects the browser to Google OAuth consent with PKCE S256 and `drive.appdata` scope. */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const config = getGoogleOAuthConfig();
   const origin = resolveCanonicalOrigin(request, config);
