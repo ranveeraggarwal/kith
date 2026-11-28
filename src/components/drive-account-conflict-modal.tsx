@@ -75,7 +75,7 @@ export function DriveAccountConflictModal({
         <p className={styles.conflictCopy}>
           {isAccountSwitch
             ? `This browser currently holds ${itemSummary} previously synced with ${conflict.previousEmail}. You are now signed in as ${conflict.newEmail}.`
-            : `This browser already holds ${itemSummary}. Choose how to sync with ${conflict.newEmail} (stored as readable JSON in Kith Journal/).`}
+            : `This browser already holds ${itemSummary}. Choose how to sync with ${conflict.newEmail} (stored in Kith's hidden Google Drive appDataFolder).`}
         </p>
 
         {error !== null ? (

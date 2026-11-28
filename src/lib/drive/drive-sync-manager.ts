@@ -1,5 +1,5 @@
 /**
- * @fileoverview Background and on-demand Google Drive (`drive.file`) sync
+ * @fileoverview Background and on-demand Google Drive (`drive.appdata`) sync
  * coordinator with cross-tab Web Locks + BroadcastChannel, offline startup
  * recovery, account-switch confirmation, real 401 token refresh, and abortable
  * disconnect with optional full local wipe.

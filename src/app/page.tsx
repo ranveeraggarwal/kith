@@ -45,7 +45,7 @@ function describeDriveCallbackError(code: string): string {
     return 'Google Drive sync is not configured on this deployment. Your journal stays saved locally.';
   }
   if (code === 'scope_missing') {
-    return 'Google Drive file permission was not checked. Please reconnect and check the Kith Journal Drive permission box.';
+    return 'Google Drive app data permission was not checked. Please reconnect and allow Kith to store its own app data in Drive.';
   }
   if (code === 'missing_refresh_token') {
     return 'Google did not return an offline refresh token. Remove Kith from Google Account permissions and reconnect.';

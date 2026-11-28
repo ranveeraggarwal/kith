@@ -15,10 +15,10 @@ import {
 } from '@/lib/data/repo-helpers';
 import type { KithRepository } from '@/lib/data/repository';
 import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
+import { openJournalEnvelope } from '@/lib/drive/drive-envelope';
 import { nextMonotonicIso } from '@/lib/drive/journal-merge';
 import {
   LOCAL_OWNER_ID,
-  parseJournalSnapshot,
   toDomainFriend,
 } from '@/lib/drive/journal-types';
 import type { StoredAvatarRecord, StoredFriend } from '@/lib/drive/journal-types';
@@ -255,7 +255,7 @@ export class LocalJournalRepository implements KithRepository {
     } catch {
       throw new Error('Selected file is not valid JSON.');
     }
-    const incoming = parseJournalSnapshot(parsed);
+    const incoming = await openJournalEnvelope(parsed);
     const { result } = await this.db.mergeRemoteSnapshotAtomic(
       incoming,
       new Date().toISOString(),

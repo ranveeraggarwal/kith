@@ -1,6 +1,6 @@
 /**
  * @fileoverview Shared data types and strict runtime validators for Kith's
- * local-first IndexedDB store and Google Drive (`Kith Journal/`) JSON sync.
+ * local-first IndexedDB store and Google Drive (`appDataFolder`) JSON sync.
  */
 
 import { isValidIsoDate } from '@/lib/dates';
@@ -14,7 +14,7 @@ import {
   MAX_PINNED_CONTEXT_LENGTH,
 } from '@/lib/validation';
 
-/** Current JSON schema version written to `Kith Journal/journal.json`. */
+/** Current JSON schema version written inside encrypted `journal.json`. */
 export const JOURNAL_SCHEMA_VERSION = 1;
 /** Constant owner identifier used on local-first single-player records. */
 export const LOCAL_OWNER_ID = 'local';
@@ -69,13 +69,13 @@ export interface DeletedTombstone {
   deletedAt: string;
 }
 
-/** Orphaned Drive avatar queued for delayed Trash cleanup after a 30-day grace window. */
+/** Orphaned Drive avatar queued for delayed deletion after a 30-day grace window. */
 export interface PendingAvatarDelete {
   fileId: string;
   orphanedAt: string;
 }
 
-/** Complete portable journal snapshot synced to `Kith Journal/journal.json`. */
+/** Complete portable journal snapshot synced to Drive `appDataFolder` (`journal.json`). */
 export interface JournalSnapshot {
   schemaVersion: number;
   friends: StoredFriend[];
@@ -83,7 +83,7 @@ export interface JournalSnapshot {
   tombstones: DeletedTombstone[];
   /** ISO watermark before which old tombstones were pruned (prevents zombie resurrection). */
   tombstonePrunedBefore?: string | null;
-  /** Drive avatar file IDs awaiting delayed Trash cleanup. */
+  /** Drive avatar file IDs awaiting delayed deletion cleanup. */
   pendingAvatarDeletes?: PendingAvatarDelete[];
 }
 

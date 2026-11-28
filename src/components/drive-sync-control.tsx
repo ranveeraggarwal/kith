@@ -1,6 +1,6 @@
 /**
  * @fileoverview Header control displaying local-only backup menu or Google
- * Drive (`Kith Journal/`) connection, live sync status, and conflict modal.
+ * Drive (`appDataFolder`) connection, live sync status, and conflict modal.
  */
 
 'use client';
@@ -204,7 +204,7 @@ export function DriveSyncControl(): ReactElement {
         type="button"
         className={`${styles.connectLink} ${needsReauth ? styles.syncButtonError : ''}`}
         onClick={handleConnectDrive}
-        title="Connect Google Drive for multi-device sync (stored as readable JSON in your Kith Journal/ folder)"
+        title="Connect Google Drive for multi-device sync (stored in Kith's hidden appDataFolder)"
       >
         <Cloud size={16} strokeWidth={1.8} aria-hidden="true" />
         <span className={styles.buttonLabel}>

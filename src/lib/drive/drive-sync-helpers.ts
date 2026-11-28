@@ -14,11 +14,10 @@ import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const AVATAR_DOWNLOAD_CONCURRENCY = 4;
 
-/** Uploads referenced dirty local avatars and atomically links each friend's Drive ID. */
+/** Uploads referenced dirty local avatars (AES-GCM wrapped) into `appDataFolder` and links Drive IDs. */
 export async function uploadAndLinkDirtyAvatars(
   db: LocalJournalDb,
   accessToken: string,
-  avatarsFolderId: string,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
 ): Promise<boolean> {
@@ -46,10 +45,8 @@ export async function uploadAndLinkDirtyAvatars(
   for (const avatar of dirtyAvatars) {
     const fileId = await uploadDriveAvatar(
       accessToken,
-      avatarsFolderId,
       avatar.key,
       avatar.blob,
-      avatar.mimeType,
       fetchImpl,
       signal,
     );

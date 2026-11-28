@@ -1,9 +1,15 @@
 /**
- * @fileoverview Google Drive REST v3 helpers for avatar binaries, journal
- * revisions, Trash cleanup, and corrupted-file quarantine.
+ * @fileoverview Google Drive REST v3 helpers for AES-256-GCM wrapped avatar
+ * binaries, journal revisions, resumable uploads, `appDataFolder` cleanup,
+ * and corrupted-file quarantine.
  */
 
 import { assertAllowedAvatarUpload } from '@/lib/data/repo-helpers';
+import {
+  openAvatarEnvelope,
+  openJournalEnvelope,
+  sealAvatarEnvelope,
+} from '@/lib/drive/drive-envelope';
 import {
   buildMultipartBody,
   DRIVE_FILES_URL,
@@ -12,11 +18,11 @@ import {
   DriveNotFoundError,
   isDriveFileSummary,
 } from '@/lib/drive/drive-http';
-import { parseJournalSnapshot } from '@/lib/drive/journal-types';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const UPLOAD_TIMEOUT_MS = 30_000;
 const JOURNAL_FILE_NAME = 'journal.json';
+const APP_DATA_PARENT = 'appDataFolder';
 
 function parseVersionNum(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -123,7 +129,7 @@ export async function listDriveJournalRevisionIds(
   return json.revisions.filter(isDriveFileSummary).map((rev) => rev.id);
 }
 
-/** Downloads a specific Drive revision of `journal.json` for concurrent-write reconciliation. */
+/** Downloads and opens a specific Drive revision of `journal.json` for reconciliation. */
 export async function downloadDriveJournalRevision(
   accessToken: string,
   fileId: string,
@@ -141,32 +147,32 @@ export async function downloadDriveJournalRevision(
     return null;
   }
   try {
-    return parseJournalSnapshot(await response.json());
+    return await openJournalEnvelope(await response.json());
   } catch {
     return null;
   }
 }
 
-/** Uploads a friend avatar image into `Kith Journal/avatars/` and returns its Drive file ID. */
+/** Encrypts and uploads a friend avatar binary into hidden `appDataFolder`, returning its file ID. */
 export async function uploadDriveAvatar(
   accessToken: string,
-  avatarsFolderId: string,
-  fileName: string,
+  fileKey: string,
   blob: Blob,
-  mimeType: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<string> {
   const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  const sealedBytes = await sealAvatarEnvelope(rawBytes);
+  const opaqueName = `${fileKey.replace(/\.[^.]+$/, '')}.bin`;
   const { body, contentType } = buildMultipartBody(
     {
-      name: fileName,
-      parents: [avatarsFolderId],
-      mimeType,
+      name: opaqueName,
+      parents: [APP_DATA_PARENT],
+      mimeType: 'application/octet-stream',
       appProperties: { kithRole: 'avatar' },
     },
-    rawBytes,
-    mimeType,
+    sealedBytes,
+    'application/octet-stream',
   );
   const response = await driveFetch(
     `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id`,
@@ -190,7 +196,7 @@ export async function uploadDriveAvatar(
   return json.id;
 }
 
-/** Downloads and validates a friend avatar image Blob (MIME allowlist + size cap) from Drive. */
+/** Downloads, decrypts, and validates a friend avatar image Blob from `appDataFolder`. */
 export async function downloadDriveAvatar(
   accessToken: string,
   fileId: string,
@@ -211,15 +217,23 @@ export async function downloadDriveAvatar(
     throw new Error(`Could not download avatar from Google Drive (${response.status}).`);
   }
   const rawBlob = await response.blob();
-  const candidateMime =
-    rawBlob.type.trim().length > 0 ? rawBlob.type : (expectedMimeType ?? 'image/webp');
-  const safeMime = assertAllowedAvatarUpload(rawBlob, candidateMime);
-  const safeBlob = rawBlob.type === safeMime ? rawBlob : new Blob([rawBlob], { type: safeMime });
+  const encryptedBytes = new Uint8Array(await rawBlob.arrayBuffer());
+  const decryptedBytes = await openAvatarEnvelope(encryptedBytes);
+  const copy = new ArrayBuffer(decryptedBytes.byteLength);
+  new Uint8Array(copy).set(decryptedBytes);
+  const candidateMime = expectedMimeType ?? (rawBlob.type.startsWith('image/') ? rawBlob.type : 'image/webp');
+  const candidateBlob = new Blob([copy], { type: candidateMime });
+  const safeMime = assertAllowedAvatarUpload(candidateBlob, candidateMime);
+  const safeBlob =
+    candidateBlob.type === safeMime ? candidateBlob : new Blob([copy], { type: safeMime });
   return { blob: safeBlob, mimeType: safeMime };
 }
 
-/** Moves an orphaned or duplicate Drive file to Google Drive Trash (reversible) best-effort. */
-export async function trashDriveFileBestEffort(
+/**
+ * Best-effort deletes an expired orphaned avatar or merged duplicate file in
+ * `appDataFolder` (Google Drive's `appDataFolder` does not support Trash).
+ */
+export async function deleteAppDataFileBestEffort(
   accessToken: string,
   fileId: string,
   fetchImpl: typeof fetch = fetch,
@@ -229,20 +243,15 @@ export async function trashDriveFileBestEffort(
     await driveFetch(
       `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`,
       accessToken,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trashed: true }),
-        signal,
-      },
+      { method: 'DELETE', signal },
       fetchImpl,
     );
   } catch {
-    // Best-effort Drive cleanup should never fail sync.
+    // Best-effort cleanup should never fail sync.
   }
 }
 
-/** Renames a corrupted `journal.json` to preserve it and detaches `kithRole='journal'`. */
+/** Renames a corrupted `journal.json` in `appDataFolder` and detaches `kithRole='journal'`. */
 export async function quarantineCorruptedJournal(
   accessToken: string,
   fileId: string,
