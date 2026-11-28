@@ -1,6 +1,7 @@
 /**
- * @fileoverview Singleton factories exposing Kith's local-first IndexedDB
- * repository and optional Google Drive sync manager.
+ * @fileoverview Singleton factory providing Kith's local-first IndexedDB
+ * repository (`LocalJournalRepository`) and background Google Drive sync
+ * manager (`DriveSyncManager`).
  */
 
 import { LocalJournalDb } from '@/lib/data/local-journal-db';
@@ -10,30 +11,49 @@ import { DriveSyncManager } from '@/lib/drive/drive-sync-manager';
 
 let cachedDb: LocalJournalDb | null = null;
 let cachedSyncManager: DriveSyncManager | null = null;
-let cachedRepository: KithRepository | null = null;
+let cachedRepository: LocalJournalRepository | null = null;
 
-function getDb(): LocalJournalDb {
+function ensureSingletons(): {
+  db: LocalJournalDb;
+  syncManager: DriveSyncManager;
+  repository: LocalJournalRepository;
+} {
   if (cachedDb === null) {
     cachedDb = new LocalJournalDb();
   }
-  return cachedDb;
-}
-
-/** Returns the singleton Google Drive sync coordinator bound to Kith's local DB. */
-export function getDriveSyncManager(): DriveSyncManager {
   if (cachedSyncManager === null) {
-    cachedSyncManager = new DriveSyncManager(getDb());
+    cachedSyncManager = new DriveSyncManager(cachedDb);
   }
-  return cachedSyncManager;
+  if (cachedRepository === null) {
+    const manager = cachedSyncManager;
+    const repo = new LocalJournalRepository(cachedDb, () => {
+      manager.scheduleSync();
+    });
+    manager.onRemoteDataUpdated((activeAvatarKeys) => {
+      if (activeAvatarKeys !== undefined) {
+        repo.reconcileAvatarUrlCache(activeAvatarKeys);
+      }
+    });
+    cachedRepository = repo;
+  }
+  return {
+    db: cachedDb,
+    syncManager: cachedSyncManager,
+    repository: cachedRepository,
+  };
 }
 
-/** Returns the cached singleton local-first `KithRepository`. */
+/** Returns the active local-first `KithRepository` singleton. */
 export function getRepository(): KithRepository {
-  if (cachedRepository === null) {
-    const syncManager = getDriveSyncManager();
-    cachedRepository = new LocalJournalRepository(getDb(), () => {
-      syncManager.scheduleSync();
-    });
-  }
-  return cachedRepository;
+  return ensureSingletons().repository;
+}
+
+/** Returns the concrete `LocalJournalRepository` for backup export/import & avatar cleanup. */
+export function getLocalJournalRepository(): LocalJournalRepository {
+  return ensureSingletons().repository;
+}
+
+/** Returns the active `DriveSyncManager` singleton for Google Drive sync UI. */
+export function getDriveSyncManager(): DriveSyncManager {
+  return ensureSingletons().syncManager;
 }

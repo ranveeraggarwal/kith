@@ -1,6 +1,6 @@
 /**
  * @fileoverview Shared field length constants and pure validation helpers
- * mirroring the Postgres CHECK constraints in `0003_length_limits.sql`.
+ * enforced across Kith forms, IndexedDB writes, and Google Drive JSON imports.
  */
 
 /** Maximum character length for a friend's first name. */

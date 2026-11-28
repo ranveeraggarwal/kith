@@ -53,9 +53,12 @@ export function FriendAvatarPicker({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
   function revokePreviewUrl(): void {
-    if (previewUrlRef.current !== null) {
-      URL.revokeObjectURL(previewUrlRef.current);
+    const stale = previewUrlRef.current;
+    if (stale !== null) {
       previewUrlRef.current = null;
+      window.setTimeout(() => {
+        URL.revokeObjectURL(stale);
+      }, 100);
     }
   }
 

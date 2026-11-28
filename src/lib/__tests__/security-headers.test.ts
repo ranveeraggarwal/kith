@@ -21,6 +21,7 @@ describe('security headers and CSP builder', () => {
     expect(headers['X-Frame-Options']).toBe('DENY');
     expect(headers['X-Content-Type-Options']).toBe('nosniff');
     expect(headers['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    expect(headers['Cross-Origin-Opener-Policy']).toBe('same-origin');
     expect(headers['Permissions-Policy']).toContain('camera=()');
   });
 
@@ -40,13 +41,18 @@ describe('security headers and CSP builder', () => {
   });
 
   it('builds strict production CSP allowing Google API connect-src and blob/data images', () => {
-    const csp = buildContentSecurityPolicy({ nonce: 'testNonce123', isDev: false });
+    const csp = buildContentSecurityPolicy({
+      nonce: 'testNonce123',
+      isDev: false,
+      upgradeInsecure: true,
+    });
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'nonce-testNonce123' 'strict-dynamic'");
     expect(csp).not.toContain("'unsafe-eval'");
     expect(csp).toContain("img-src 'self' data: blob:");
     expect(csp).toContain(`connect-src 'self' ${GOOGLE_API_ORIGIN}`);
     expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain('upgrade-insecure-requests');
   });
 
   it('includes dev-only unsafe-eval and websocket allowances in development mode', () => {

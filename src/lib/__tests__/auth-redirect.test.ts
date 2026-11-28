@@ -21,7 +21,7 @@ describe('resolveSafeNextPath', () => {
     );
   });
 
-  it('rejects external URLs, protocol-relative URLs, backslashes, and auth routes', () => {
+  it('rejects external URLs, protocol-relative URLs, dot-segment bypasses, backslashes, and auth/api routes', () => {
     const unsafe = [
       undefined,
       null,
@@ -29,12 +29,17 @@ describe('resolveSafeNextPath', () => {
       'https://evil.com',
       'https://evil.com/friends/1',
       '//evil.com/friends/1',
+      '/.//evil.com',
+      '/a/..//evil.com',
+      '/a/b/../..//evil.com/phish',
       '/\\evil.com',
       '/%2f%2fevil.com',
       '/%5cevil.com',
       '/friends/1\r\nSet-Cookie: a=b',
       '/api/auth/google/start',
+      '/api/other',
       '/login',
+      '/login/extra',
     ];
     for (const candidate of unsafe) {
       expect(resolveSafeNextPath(candidate, ORIGIN)).toBe('/');

@@ -19,7 +19,7 @@ import { FriendNoteTimeline } from '@/components/friend-note-timeline';
 import { FriendProfileHeader } from '@/components/friend-profile-header';
 import { NoteEditorModal } from '@/components/note-editor-modal';
 import { PinnedContextCard } from '@/components/pinned-context-card';
-import { getRepository } from '@/lib/data/get-repository';
+import { getLocalJournalRepository, getRepository } from '@/lib/data/get-repository';
 import { formatNoteDateDisplay } from '@/lib/dates';
 import { computeFriendStats, sortNotesChronologically } from '@/lib/friends-logic';
 import type { Note, NoteSortOrder } from '@/lib/types';
@@ -200,6 +200,7 @@ export default function FriendDetailPage(): ReactElement {
             onClose={() => setIsEditFriendOpen(false)}
             onSubmit={detail.updateCurrentFriend}
             onUploadAvatar={(blob, mimeType) => getRepository().uploadAvatar(blob, mimeType)}
+            onDiscardAvatar={(url) => getLocalJournalRepository().discardStagedAvatarUrl(url)}
           />
 
           <NoteEditorModal

@@ -3,8 +3,10 @@
  * Google Drive (`drive.file`) multi-device synchronization.
  */
 
+/** Specific Google Drive scope required by Kith (only files created by Kith). */
+export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 /** Minimal OAuth scopes: identity email + files created by Kith only (`drive.file`). */
-export const GOOGLE_DRIVE_SCOPES = 'openid email https://www.googleapis.com/auth/drive.file';
+export const GOOGLE_DRIVE_SCOPES = `openid email ${GOOGLE_DRIVE_FILE_SCOPE}`;
 /** Google API origin permitted in Content-Security-Policy `connect-src`. */
 export const GOOGLE_API_ORIGIN = 'https://www.googleapis.com';
 /** Minimum byte/character length required for `KITH_SESSION_SECRET`. */
@@ -15,6 +17,29 @@ export interface GoogleOAuthConfig {
   clientId: string;
   clientSecret: string;
   sessionSecret: string;
+  /** Optional previous secret for zero-downtime cookie key rotation. */
+  previousSessionSecret: string | null;
+  /** Optional canonical public origin (e.g., `https://kith.example.com`). */
+  appOrigin: string | null;
+}
+
+function parseOptionalOrigin(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin === 'null' ? null : parsed.origin;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -35,7 +60,16 @@ export function getGoogleOAuthConfig(
   ) {
     return null;
   }
-  return { clientId, clientSecret, sessionSecret };
+  const prevRaw = env.KITH_SESSION_SECRET_PREVIOUS?.trim() ?? '';
+  const previousSessionSecret = prevRaw.length >= MIN_SESSION_SECRET_LENGTH ? prevRaw : null;
+  const appOrigin = parseOptionalOrigin(env.KITH_APP_ORIGIN);
+  return {
+    clientId,
+    clientSecret,
+    sessionSecret,
+    previousSessionSecret,
+    appOrigin,
+  };
 }
 
 /** Reports whether Google Drive OAuth sync is configured in the current environment. */

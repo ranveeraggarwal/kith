@@ -31,6 +31,7 @@ test.describe('Local-first launch, Drive status, and security invariants', () =>
       configured: false,
       connected: false,
       email: null,
+      sub: null,
     });
   });
 
@@ -46,6 +47,7 @@ test.describe('Local-first launch, Drive status, and security invariants', () =>
     expect(firstHeaders['x-frame-options']).toBe('DENY');
     expect(firstHeaders['x-content-type-options']).toBe('nosniff');
     expect(firstHeaders['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(firstHeaders['cross-origin-opener-policy']).toBe('same-origin');
     expect(firstHeaders['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
 
     const firstCsp = firstHeaders['content-security-policy'];
@@ -105,7 +107,14 @@ test.describe('Local-first launch, Drive status, and security invariants', () =>
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Friends' })).toBeVisible();
 
-    const unsafeNextValues = ['//evil.com', 'https://evil.com/phish', '/login', '/api/auth/google/start'];
+    const unsafeNextValues = [
+      '//evil.com',
+      '/.//evil.com',
+      '/a/..//evil.com',
+      'https://evil.com/phish',
+      '/login',
+      '/api/auth/google/start',
+    ];
     for (const unsafeNext of unsafeNextValues) {
       await page.goto(`/login?next=${encodeURIComponent(unsafeNext)}`);
       await expect(page).toHaveURL(/\/$/);

@@ -1,6 +1,6 @@
 /**
- * @fileoverview Next.js proxy applying per-request nonce CSP headers and
- * smoothly redirecting legacy `/login` links to the local-first Home screen.
+ * @fileoverview Next.js proxy applying per-request nonce CSP headers, HTTPS
+ * HSTS, and smoothly redirecting legacy `/login` links to the local-first Home.
  */
 
 import { NextResponse } from 'next/server';
@@ -10,7 +10,17 @@ import { resolveSafeNextPath } from '@/lib/auth/redirect';
 import {
   buildContentSecurityPolicy,
   generateCspNonce,
+  HSTS_HEADER_VALUE,
+  parseSafeHttpOrigin,
 } from '@/lib/security-headers';
+
+function isHttpsRequest(request: NextRequest): boolean {
+  if (request.nextUrl.protocol === 'https:') {
+    return true;
+  }
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  return forwardedProto === 'https';
+}
 
 function buildForwardedHeaders(
   request: NextRequest,
@@ -24,25 +34,34 @@ function buildForwardedHeaders(
 }
 
 /**
- * Attaches a fresh per-request CSP nonce header and redirects legacy `/login`
- * bookmarks to `/` (or their validated `?next=` target).
+ * Attaches a fresh per-request CSP nonce header, emits HSTS on HTTPS traffic,
+ * and redirects legacy `/login` bookmarks to `/` (or validated `?next=`).
  */
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const nonce = generateCspNonce();
+  const isDev = process.env.NODE_ENV !== 'production';
+  const isHttps = isHttpsRequest(request);
   const csp = buildContentSecurityPolicy({
     nonce,
-    isDev: process.env.NODE_ENV !== 'production',
+    isDev,
+    upgradeInsecure: !isDev && isHttps,
   });
 
   if (request.nextUrl.pathname === '/login') {
+    const canonicalOrigin =
+      parseSafeHttpOrigin(process.env.KITH_APP_ORIGIN) ?? request.nextUrl.origin;
     const safeNext = resolveSafeNextPath(
       request.nextUrl.searchParams.get('next'),
-      request.nextUrl.origin,
+      canonicalOrigin,
     );
     const redirectResponse = NextResponse.redirect(
-      new URL(safeNext, request.nextUrl.origin),
+      new URL(safeNext, canonicalOrigin),
     );
     redirectResponse.headers.set('Content-Security-Policy', csp);
+    redirectResponse.headers.set('Cache-Control', 'no-store');
+    if (!isDev && isHttps) {
+      redirectResponse.headers.set('Strict-Transport-Security', HSTS_HEADER_VALUE);
+    }
     return redirectResponse;
   }
 
@@ -50,6 +69,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     request: { headers: buildForwardedHeaders(request, nonce, csp) },
   });
   nextResponse.headers.set('Content-Security-Policy', csp);
+  if (!isDev && isHttps) {
+    nextResponse.headers.set('Strict-Transport-Security', HSTS_HEADER_VALUE);
+  }
   return nextResponse;
 }
 

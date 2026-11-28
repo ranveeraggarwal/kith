@@ -16,6 +16,8 @@ export interface CspOptions {
   nonce: string;
   additionalConnectOrigins?: readonly string[];
   isDev: boolean;
+  /** Emits `upgrade-insecure-requests` when serving production traffic over HTTPS. */
+  upgradeInsecure?: boolean;
 }
 
 const UNSAFE_URL_CHAR_PATTERN = /[\u0000-\u0020\u007f;,]/;
@@ -31,12 +33,16 @@ export function getStaticSecurityHeaders(): SecurityHeader[] {
     { key: 'X-Frame-Options', value: 'DENY' },
     { key: 'X-Content-Type-Options', value: 'nosniff' },
     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+    { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
     {
       key: 'Permissions-Policy',
       value: 'camera=(), microphone=(), geolocation=()',
     },
   ];
 }
+
+/** Strict-Transport-Security header value emitted on HTTPS responses. */
+export const HSTS_HEADER_VALUE = 'max-age=63072000; includeSubDomains';
 
 /**
  * Generates a cryptographically random 128-bit base64 nonce suitable for CSP
@@ -125,6 +131,10 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "form-action 'self'",
     "frame-ancestors 'none'",
   ];
+
+  if (!options.isDev && options.upgradeInsecure === true) {
+    directives.push('upgrade-insecure-requests');
+  }
 
   return directives.join('; ');
 }

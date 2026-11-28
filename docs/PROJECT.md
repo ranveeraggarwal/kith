@@ -173,36 +173,19 @@ export interface NoteDraft {
 
 ```ts
 /**
- * @fileoverview Unified data repository abstraction supporting both live
- * Supabase persistence and automatic Local Preview Mode.
+ * @fileoverview Local-first repository abstraction backed by IndexedDB
+ * (`LocalJournalRepository`) with optional Google Drive background sync.
  */
 
 import type {
   Friend,
   Note,
-  SessionUser,
   UpsertFriendInput,
   UpsertNoteInput,
 } from '@/lib/types';
 
-/** Result of requesting a Magic Link sign-in email. */
-export interface MagicLinkResult {
-  isPreviewMode: boolean;
-  email: string;
-}
-
-/** Data client contract implemented by Supabase and Local Preview adapters. */
+/** Data client contract implemented by `LocalJournalRepository`. */
 export interface KithRepository {
-  readonly isPreviewMode: boolean;
-  getCurrentUser(): Promise<SessionUser | null>;
-  requestMagicLink(
-    email: string,
-    redirectOrigin: string,
-    nextPath?: string,
-  ): Promise<MagicLinkResult>;
-  completePreviewSignIn(email: string): Promise<SessionUser>;
-  signOut(): Promise<void>;
-
   listFriends(): Promise<Friend[]>;
   listAllNotes(): Promise<Note[]>;
   getFriendById(friendId: string): Promise<Friend | null>;
@@ -269,17 +252,14 @@ Because notes are rendered via `dangerouslySetInnerHTML`, `sanitizeNoteHtml(rawH
 ### 5.3 Avatar Image Resizing & Initials Fallback (`src/lib/avatar-image.ts`)
 
 - When a user selects an image file in `FriendFormModal`, resize it on an HTML5 `<canvas>` to fit within a `256 × 256` square (center-cropped square) encoded as `image/webp` (or `image/jpeg` fallback) at `0.85` quality.
-- In Supabase mode, upload the `Blob` to the private `avatars` bucket at `${userId}/${crypto.randomUUID()}.webp`, store the canonical `${userId}/${filename}` object path in `friends.avatar_url` (normalizing signed or legacy public URLs back to canonical paths on write), and resolve displayable short-lived signed URLs in batches via `createSignedUrls(...)` on read (`src/lib/data/avatar-storage.ts`).
-- In Local Preview Mode, convert the small resized canvas (`~10–20 KB`) to a `data:image/webp;base64,...` Data URL so avatars work seamlessly offline.
+- Save the resized `Blob` directly into IndexedDB (`AVATARS_STORE`), hydrate displayable `blob:` URLs via `AvatarBlobUrlCache`, and—when Google Drive sync is connected—upload dirty avatars into `Kith Journal/avatars/` and link `avatarDriveFileId` atomically on surviving friends.
 - When `avatarUrl` is `null`, `FriendAvatar` computes deterministic warm background/foreground pairs by hashing `friend.id` into a curated 6-swatch palette (Terracotta, Sage, Ochre, Slate, Plum, Siena).
 
-### 5.4 Local Preview Seed Data (`src/lib/data/demo-repo.ts`)
+### 5.4 Privacy, Conflict Resolution & Backup Semantics
 
-When `demo-repo.ts` initializes on an empty `localStorage`, seed 4 realistic friends with dates computed relative to `getTodayLocalIso()` (using a helper `subtractDaysIso(todayIso, days)`):
-1. **Maya · Design studio** — met **today** (`0` days ago), 3 notes (with bold/list formatting) + pinned context (`Partner: Sam · Peanut allergy · Moving to Brooklyn in spring`).
-2. **Devon · Running club** — met **5 days ago**, 2 notes + pinned context (`Training for Chicago Marathon · Loves cortados`).
-3. **Priya · College** — met **23 days ago**, 4 notes (including one non-meetup gift idea note from yesterday with `isMeetup: false` to demonstrate that non-meetup notes do not reset `23 days ago`!).
-4. **Priya · Work** — **No meetups yet** (`0` notes), demonstrating same-first-name disambiguation (`Priya · College` vs. `Priya · Work`).
+- **Plaintext Google Drive storage (not E2EE):** `Kith Journal/journal.json` and `Kith Journal/avatars/*` are stored as readable JSON and image files in the user's own Google Drive (with `drive.file` least-privilege scope). Optional client-side passphrase encryption can be layered on later as an opt-in.
+- **Conflict resolution & tombstones:** Records merge deterministically per item using monotonic timestamps with commutative tie-breaking; concurrent Drive `PATCH` writes are detected via Drive's `version` / Revisions API and reconciled; deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark; orphaned Drive avatars wait 30 days before moving to Google Drive Trash.
+- **Portable JSON backup:** Users can export and import a portable `journal.json` backup directly from the header menu even without connecting Google Drive.
 
 ---
 
@@ -351,95 +331,12 @@ Define these exact tokens in `src/app/globals.css` under `:root` (Warm Paper Lig
 
 ---
 
-## 7. Parallel-Safe `/teamwork` Implementation Phases
+## 7. Verification Gates
 
-Execute these phases in order of dependency. Notice how **Phases 2 & 3** can run concurrently, and **Phase 4b & Phase 5** can run concurrently once shared UI primitives (Phase 4a) exist.
-
-```mermaid
-flowchart LR
-    P1["Phase 1: Scaffold, Types, SQL & Design System"] --> P2["Phase 2: Pure Domain Logic & Vitest Suite"]
-    P1 --> P3["Phase 3: Supabase/Demo Repo, Middleware & Login"]
-    P2 --> P4A["Phase 4a: Shared Header, Avatar & Friend Modal"]
-    P3 --> P4A
-    P4A --> P4B["Phase 4b: Home Directory, Search & Sort (/)"]
-    P4A --> P5["Phase 5: Friend Detail & TipTap Note Editor (/friends/[id])"]
-    P4B --> P6["Phase 6: Integration, QA & Production Build"]
-    P5 --> P6
-```
-
-### Phase 1: Project Foundation, Schema & Design System *(Sequential — 1 Agent)*
-
-- **Owned files**:
-  - `package.json`, `tsconfig.json`, `next.config.ts`, `eslint.config.mjs`, `vitest.config.ts`, `.gitignore`, `.env.example`
-  - `supabase/migrations/0001_init.sql`
-  - `src/lib/types.ts`, `src/lib/data/repository.ts`
-  - `src/app/globals.css`, `src/app/layout.tsx`, `src/app/manifest.ts`, `src/app/icon.svg`
-- **Dependencies to install**:
-  - Runtime: `next`, `react`, `react-dom`, `@supabase/supabase-js`, `@supabase/ssr`, `@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-underline`, `@tiptap/extension-placeholder`, `lucide-react`
-  - Dev: `typescript`, `@types/node`, `@types/react`, `@types/react-dom`, `vitest`, `@playwright/test`, `eslint`, `eslint-config-next`
-- **Acceptance gate**: `npx tsc --noEmit && npm run build` passes cleanly.
-
-### Phase 2: Pure Domain Logic & Unit Tests *(Parallel with Phase 3)*
-
-- **Owned files**:
-  - `src/lib/dates.ts`
-  - `src/lib/sanitize.ts`
-  - `src/lib/friends-logic.ts`
-  - `src/lib/drafts.ts`
-  - `src/lib/avatar-image.ts`
-  - `src/lib/__tests__/dates.test.ts`
-  - `src/lib/__tests__/sanitize.test.ts`
-  - `src/lib/__tests__/friends-logic.test.ts`
-  - `src/lib/__tests__/drafts.test.ts`
-- **Acceptance gate**: `npm test && npx tsc --noEmit` passes with comprehensive unit tests covering timezone boundaries, `isMeetup = false` exclusion from `lastMetDate`, all 3 sort modes, note-body search snippets, XSS tag/attribute stripping, and draft save/restore/clear.
-
-### Phase 3: Supabase + Local Preview Data Layer & Auth Flow *(Parallel with Phase 2)*
-
-- **Owned files**:
-  - `src/lib/supabase/config.ts` (`isSupabaseConfigured()`)
-  - `src/lib/supabase/client.ts`
-  - `src/lib/supabase/server.ts`
-  - `src/proxy.ts`
-  - `src/app/auth/callback/route.ts`
-  - `src/lib/data/supabase-repo.ts`
-  - `src/lib/data/demo-repo.ts`
-  - `src/lib/data/get-repository.ts` (returns singleton `KithRepository` for active mode)
-  - `src/app/login/page.tsx`
-- **Acceptance gate**: `npx tsc --noEmit` passes; `/login` supports both live Supabase OTP and Local Preview Mode's **Open Simulated Magic Link** flow; `demo-repo.ts` seeds the 4 sample friends and persists CRUD operations in `localStorage`.
-
-### Phase 4a: Shared UI Primitives *(Sequential bridge after Phases 2 & 3)*
-
-- **Owned files**:
-  - `src/components/theme-toggle.tsx`
-  - `src/components/preview-mode-banner.tsx`
-  - `src/components/app-header.tsx`
-  - `src/components/friend-avatar.tsx`
-  - `src/components/friend-form-modal.tsx`
-  - `src/components/confirm-dialog.tsx`
-- **Acceptance gate**: `npx tsc --noEmit` passes; components adhere strictly to named exports, semantic HTML, and required element IDs.
-
-### Phase 4b: Home Screen Friend Directory *(Parallel with Phase 5)*
-
-- **Owned files**:
-  - `src/components/friend-list-row.tsx`
-  - `src/app/page.tsx`
-- **Acceptance gate**: Renders authenticated user's friends with avatar, first name + optional tag, `# days ago` badge, and note count; supports instant search (with note-body snippet match), persisted sort (`Most Recent`, `Longest Ago`, `Most Notes`), and creating new friends via `FriendFormModal`.
-
-### Phase 5: Friend Detail Timeline & TipTap Note Editor *(Parallel with Phase 4b)*
-
-- **Owned files**:
-  - `src/components/pinned-context-card.tsx`
-  - `src/components/note-card.tsx`
-  - `src/components/rich-text-editor.tsx`
-  - `src/components/note-editor-modal.tsx`
-  - `src/app/friends/[id]/page.tsx`
-- **Acceptance gate**: Displays friend header + Edit/Delete friend actions, inline-editable Pinned Context card, chronological notes (Newest/Oldest toggle), Edit/Delete note actions, and `+` FAB launching `NoteEditorModal` with Bold/Italic/Underline/Bullet/Numbered lists, editable `noteDate`, `isMeetup` toggle, and `localStorage` draft recovery.
-
-### Phase 6: Final Integration, Polish & Verification *(Sequential Final Gate)*
-
-- **Verification checklist**:
-  1. `npm test` — all Vitest unit suites pass.
-  2. `npm run lint` — zero ESLint errors or warnings.
-  3. `npx tsc --noEmit` — zero TypeScript errors; zero `any` in codebase (`rg "\bany\b" src/` reviewed cleanly).
-  4. `npm run build` — clean Next.js production build ready for Vercel.
-  5. Browser verification across mobile (`390 × 844`) and desktop (`1280 × 800`) viewports in both Light and Dark themes covering login, sorting, search, adding/editing friends, editing pinned context, and saving rich-text notes.
+Before merging any change:
+1. `npm test` — all Vitest unit suites pass (domain math, sanitization, OAuth/PKCE/cookies, atomic IndexedDB storage, merge/tombstone logic, Drive sync races).
+2. `npm run lint` — zero ESLint errors or warnings.
+3. `npx tsc --noEmit` — zero TypeScript errors and zero `any`.
+4. `npm run build` — clean Next.js production build ready for Vercel.
+5. `npm audit --omit=dev` — zero production dependency vulnerabilities.
+6. `npm run test:e2e` — Playwright mobile (`390 × 844`) and desktop (`1280 × 800`) E2E suites pass in Light and Dark themes.

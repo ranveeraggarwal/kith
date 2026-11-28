@@ -1,12 +1,12 @@
 /**
  * @fileoverview Local-first data-loading and mutation hook for the Friend
- * Detail screen, refreshing automatically when Google Drive sync merges remote edits.
+ * Detail screen, guarding against stale reload races and refreshing on remote sync.
  */
 
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { NoteEditorSubmitPayload } from '@/components/note-editor-modal';
 import { getDriveSyncManager, getRepository } from '@/lib/data/get-repository';
@@ -48,12 +48,13 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const mutationSeqRef = useRef<number>(0);
 
   useEffect(() => {
     let isCancelled = false;
+    const startedAtSeq = mutationSeqRef.current;
     async function loadDetail(): Promise<void> {
       setLoadError(null);
-      setDeleteError(null);
       try {
         if (friendId.length === 0) {
           setFriend(null);
@@ -65,7 +66,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
           repo.getFriendById(friendId),
           repo.listNotesForFriend(friendId),
         ]);
-        if (!isCancelled) {
+        if (!isCancelled && mutationSeqRef.current === startedAtSeq) {
           setFriend(loadedFriend);
           setNotes(loadedNotes);
         }
@@ -92,9 +93,12 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
   }, []);
 
   async function updateCurrentFriend(patch: Partial<UpsertFriendInput>): Promise<void> {
-    if (friend !== null) {
-      setFriend(await getRepository().updateFriend(friend.id, patch));
+    if (friend === null) {
+      return;
     }
+    mutationSeqRef.current += 1;
+    const updated = await getRepository().updateFriend(friend.id, patch);
+    setFriend(updated);
   }
 
   async function saveNote(
@@ -104,11 +108,19 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     if (friend === null) {
       return;
     }
+    mutationSeqRef.current += 1;
     const repo = getRepository();
     if (editingNote !== null) {
-      const updated = await repo.updateNote(editingNote.id, payload);
-      setNotes((items) => items.map((item) => (item.id === updated.id ? updated : item)));
-      return;
+      try {
+        const updated = await repo.updateNote(editingNote.id, payload);
+        setNotes((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+        return;
+      } catch (error: unknown) {
+        // If another device deleted the note while open, preserve the user's edit as a new note.
+        if (!(error instanceof Error) || error.message !== 'Note not found.') {
+          throw error;
+        }
+      }
     }
     const created = await repo.createNote({ friendId: friend.id, ...payload });
     setNotes((items) => [created, ...items]);
@@ -120,6 +132,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     }
     setDeleteError(null);
     setIsDeleting(true);
+    mutationSeqRef.current += 1;
     try {
       if (target.kind === 'friend') {
         await getRepository().deleteFriend(friend.id);
@@ -153,6 +166,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     isDeleting,
     retryLoad: () => {
       setIsLoading(true);
+      setDeleteError(null);
       setLoadAttempt((attempt) => attempt + 1);
     },
     clearDeleteError: () => setDeleteError(null),

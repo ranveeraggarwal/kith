@@ -31,13 +31,18 @@ export interface FriendFormModalProps {
   onClose: () => void;
   onSubmit: (input: UpsertFriendInput) => Promise<void>;
   onUploadAvatar: (blob: Blob, mimeType: string) => Promise<string>;
+  onDiscardAvatar?: (avatarUrl: string) => Promise<void>;
 }
 
 function FriendFormModalContent(
   props: Omit<FriendFormModalProps, 'isOpen'> & { initialFriend: Friend | null },
 ): ReactElement {
-  const { initialFriend, onClose, onSubmit, onUploadAvatar } = props;
-  const [draft, setDraft] = useState<FriendFormDraftState>(() => createInitialFriendFormDraft(initialFriend));
+  const { initialFriend, onClose, onSubmit, onUploadAvatar, onDiscardAvatar } = props;
+  // Freeze the baseline on mount so background Drive syncs never flip avatar diff detection.
+  const [baselineFriend] = useState<Friend | null>(() => initialFriend);
+  const [draft, setDraft] = useState<FriendFormDraftState>(() =>
+    createInitialFriendFormDraft(baselineFriend),
+  );
   const [isProcessingAvatar, setIsProcessingAvatar] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,10 +51,20 @@ function FriendFormModalContent(
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const firstNameInputRef = useRef<HTMLInputElement | null>(null);
   const isSubmittingRef = useRef<boolean>(false);
+  const uploadedUnsavedUrlRef = useRef<string | null>(null);
 
-  const isEditMode = initialFriend !== null;
+  const isEditMode = baselineFriend !== null;
   const isBusy = isSaving || isProcessingAvatar;
-  const isDirty = isFriendFormDirty(draft, initialFriend);
+  const isDirty = isFriendFormDirty(draft, baselineFriend);
+
+  function closeAndCleanup(): void {
+    if (uploadedUnsavedUrlRef.current !== null && onDiscardAvatar !== undefined) {
+      const orphanUrl = uploadedUnsavedUrlRef.current;
+      uploadedUnsavedUrlRef.current = null;
+      void onDiscardAvatar(orphanUrl);
+    }
+    onClose();
+  }
 
   function updateDraft(patch: Partial<FriendFormDraftState>): void {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -67,7 +82,7 @@ function FriendFormModalContent(
       setShowDiscardConfirm(true);
       return;
     }
-    onClose();
+    closeAndCleanup();
   }
 
   function handleEscape(): void {
@@ -109,9 +124,11 @@ function FriendFormModalContent(
       let resolvedAvatarUrl = draft.avatarUrl;
       if (draft.stagedAvatar !== null) {
         resolvedAvatarUrl = await onUploadAvatar(draft.stagedAvatar.blob, draft.stagedAvatar.mimeType);
+        uploadedUnsavedUrlRef.current = resolvedAvatarUrl;
         setDraft((prev) => ({ ...prev, avatarUrl: resolvedAvatarUrl, stagedAvatar: null }));
       }
-      await onSubmit(buildUpsertFriendInput(draft, resolvedAvatarUrl, initialFriend));
+      await onSubmit(buildUpsertFriendInput(draft, resolvedAvatarUrl, baselineFriend));
+      uploadedUnsavedUrlRef.current = null;
       onClose();
     } catch (error: unknown) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to save friend. Please try again.');
@@ -121,7 +138,7 @@ function FriendFormModalContent(
     }
   }
 
-  const previewFriendId = initialFriend?.id ?? 'new-friend-preview';
+  const previewFriendId = baselineFriend?.id ?? 'new-friend-preview';
   const submitLabel = getFriendSubmitLabel(isSaving, isEditMode);
 
   return (
@@ -211,7 +228,7 @@ function FriendFormModalContent(
             <DiscardChangesBar
               disabled={isBusy}
               onKeepEditing={() => setShowDiscardConfirm(false)}
-              onDiscard={onClose}
+              onDiscard={closeAndCleanup}
             />
           ) : null}
 
@@ -242,6 +259,7 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
       onClose={props.onClose}
       onSubmit={props.onSubmit}
       onUploadAvatar={props.onUploadAvatar}
+      onDiscardAvatar={props.onDiscardAvatar}
     />
   );
 }

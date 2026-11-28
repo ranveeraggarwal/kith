@@ -1,7 +1,7 @@
 /**
  * @fileoverview Safe internal post-OAuth redirect path validation preventing
- * open-redirect attacks via protocol-relative URLs, external origins,
- * backslash smuggling, or control characters.
+ * open-redirect attacks via protocol-relative URLs, dot-segment normalization
+ * (`/.//evil.com`), external origins, backslash smuggling, or control chars.
  */
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -85,16 +85,27 @@ export function resolveSafeNextPath(
   const baseOrigin = resolveBaseOrigin(origin);
   try {
     const resolved = new URL(trimmed, baseOrigin);
-    if (resolved.origin !== baseOrigin || !resolved.pathname.startsWith('/')) {
-      return DEFAULT_SAFE_PATH;
-    }
     if (
-      resolved.pathname.startsWith('/api/auth/') ||
-      resolved.pathname === '/login'
+      resolved.origin !== baseOrigin ||
+      !resolved.pathname.startsWith('/') ||
+      resolved.pathname.startsWith('//')
     ) {
       return DEFAULT_SAFE_PATH;
     }
-    return `${resolved.pathname}${resolved.search}`;
+    if (
+      resolved.pathname === '/api' ||
+      resolved.pathname.startsWith('/api/') ||
+      resolved.pathname === '/login' ||
+      resolved.pathname.startsWith('/login/')
+    ) {
+      return DEFAULT_SAFE_PATH;
+    }
+    const normalized = `${resolved.pathname}${resolved.search}`;
+    const roundTrip = new URL(normalized, baseOrigin);
+    if (roundTrip.origin !== baseOrigin || roundTrip.pathname.startsWith('//')) {
+      return DEFAULT_SAFE_PATH;
+    }
+    return normalized;
   } catch {
     return DEFAULT_SAFE_PATH;
   }

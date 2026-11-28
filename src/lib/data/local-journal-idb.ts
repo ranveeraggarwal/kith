@@ -1,6 +1,7 @@
 /**
- * @fileoverview Low-level IndexedDB schema constants, store bootstrap, and
- * promise wrappers shared by `LocalJournalDb`.
+ * @fileoverview Low-level IndexedDB schema constants, singleton connection
+ * lifecycle (`onversionchange` / `onblocked`), `navigator.storage.persist()`,
+ * and promise wrappers shared by `LocalJournalDb`.
  */
 
 import type { DeletedTombstone, SyncMetaRecord } from '@/lib/drive/journal-types';
@@ -13,6 +14,18 @@ export const TOMBSTONES_STORE = 'tombstones';
 export const AVATARS_STORE = 'avatars';
 export const META_STORE = 'meta';
 export const META_KEY = 'sync';
+
+const IDB_OPEN_TIMEOUT_MS = 5_000;
+
+/** Error thrown in browser runtimes when IndexedDB is blocked, disabled, or unavailable. */
+export class StorageUnavailableError extends Error {
+  constructor(
+    message: string = 'Browser storage (IndexedDB) is unavailable. Close other Kith tabs or check browser storage permissions.',
+  ) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+  }
+}
 
 /** IndexedDB row for deletion tombstones keyed by `kind:id`. */
 export interface StoredTombstoneRow extends DeletedTombstone {
@@ -31,28 +44,109 @@ export const DEFAULT_SYNC_META: SyncMetaRecord = {
   journalFileId: null,
   lastSyncedAt: null,
   dirty: false,
+  localWriteSeq: 0,
+  lastAccountSub: null,
+  lastAccountEmail: null,
+  lastKnownConnected: false,
+  lastKnownConfigured: false,
+  tombstonePrunedBefore: null,
+  pendingAvatarDeletes: [],
+  missingAvatarDriveIds: [],
 };
 
-function getIndexedDbFactory(): IDBFactory | null {
+/** Fills missing fields on older `SyncMetaRecord` rows loaded from IndexedDB. */
+export function normalizeSyncMeta(raw: Partial<SyncMetaRecord> | undefined): SyncMetaRecord {
+  return {
+    folderId: raw?.folderId ?? null,
+    avatarsFolderId: raw?.avatarsFolderId ?? null,
+    journalFileId: raw?.journalFileId ?? null,
+    lastSyncedAt: raw?.lastSyncedAt ?? null,
+    dirty: raw?.dirty === true,
+    localWriteSeq: typeof raw?.localWriteSeq === 'number' && Number.isFinite(raw.localWriteSeq)
+      ? raw.localWriteSeq
+      : 0,
+    lastAccountSub: raw?.lastAccountSub ?? null,
+    lastAccountEmail: raw?.lastAccountEmail ?? null,
+    lastKnownConnected: raw?.lastKnownConnected === true,
+    lastKnownConfigured: raw?.lastKnownConfigured === true,
+    tombstonePrunedBefore: raw?.tombstonePrunedBefore ?? null,
+    pendingAvatarDeletes: Array.isArray(raw?.pendingAvatarDeletes) ? raw.pendingAvatarDeletes : [],
+    missingAvatarDriveIds: Array.isArray(raw?.missingAvatarDriveIds)
+      ? raw.missingAvatarDriveIds
+      : [],
+  };
+}
+
+let persistRequested = false;
+
+/** Best-effort asks the browser for persistent storage to reduce Safari/ITP eviction risk. */
+export function requestPersistentStorageBestEffort(): void {
+  if (persistRequested || typeof navigator === 'undefined') {
+    return;
+  }
+  persistRequested = true;
+  const storage = navigator.storage;
+  if (storage === undefined || typeof storage.persist !== 'function') {
+    return;
+  }
+  void storage.persist().catch(() => {
+    // Ignore unsupported or denied persistence prompts.
+  });
+}
+
+/** Returns `true` when IndexedDB is genuinely unavailable (e.g., SSR / Node unit tests). */
+export function hasIndexedDbRuntime(): boolean {
   if (typeof globalThis === 'undefined' || !('indexedDB' in globalThis)) {
-    return null;
+    return false;
   }
   try {
-    return globalThis.indexedDB ?? null;
+    return globalThis.indexedDB !== undefined && globalThis.indexedDB !== null;
   } catch {
-    return null;
+    return false;
   }
 }
 
-/** Opens the Kith IndexedDB database, returning `null` when unavailable. */
-export function openJournalIdb(dbName: string): Promise<IDBDatabase | null> {
-  const idb = getIndexedDbFactory();
-  if (idb === null) {
-    return Promise.resolve(null);
+/**
+ * Opens Kith's IndexedDB database with `onversionchange`, `onblocked`, and a
+ * bounded open timeout. Throws `StorageUnavailableError` if the browser blocks
+ * or fails to open IndexedDB (never silently switching to ephemeral RAM).
+ */
+export function openJournalIdb(
+  dbName: string,
+  onClosed: () => void = () => {},
+): Promise<IDBDatabase> {
+  if (!hasIndexedDbRuntime()) {
+    return Promise.reject(new StorageUnavailableError('IndexedDB is not available in this runtime.'));
   }
-  return new Promise((resolve) => {
+  requestPersistentStorageBestEffort();
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishResolve = (db: IDBDatabase): void => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(db);
+      }
+    };
+    const finishReject = (error: Error): void => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeoutId);
+        reject(error);
+      }
+    };
+
+    const timeoutId = setTimeout(() => {
+      finishReject(
+        new StorageUnavailableError(
+          'Opening local storage timed out. Close other Kith tabs and refresh.',
+        ),
+      );
+    }, IDB_OPEN_TIMEOUT_MS);
+
     try {
-      const request = idb.open(dbName, JOURNAL_DB_VERSION);
+      const request = globalThis.indexedDB.open(dbName, JOURNAL_DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
         const stores: ReadonlyArray<readonly [string, string]> = [
@@ -68,27 +162,58 @@ export function openJournalIdb(dbName: string): Promise<IDBDatabase | null> {
           }
         }
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      request.onblocked = () => {
+        finishReject(
+          new StorageUnavailableError(
+            'Another Kith tab is blocking a storage update. Close other tabs and reload.',
+          ),
+        );
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          onClosed();
+        };
+        db.onclose = () => {
+          onClosed();
+        };
+        finishResolve(db);
+      };
+      request.onerror = () => {
+        const name = request.error?.name ?? '';
+        const message =
+          name === 'QuotaExceededError'
+            ? 'Browser storage is full. Free space or remove old photos to continue.'
+            : 'Browser storage (IndexedDB) could not be opened. Check private browsing or storage permissions.';
+        finishReject(new StorageUnavailableError(message));
+      };
     } catch {
-      resolve(null);
+      finishReject(new StorageUnavailableError());
     }
   });
 }
 
-/** Wraps an `IDBRequest` into a standard `Promise`. */
+/** Wraps an `IDBRequest` into a standard `Promise`, mapping QuotaExceededError cleanly. */
 export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed.'));
+    request.onerror = () => reject(mapIdbError(request.error));
   });
 }
 
-/** Resolves when an `IDBTransaction` commits or rejects on error/abort. */
+/** Resolves when an `IDBTransaction` commits or rejects with a user-readable error. */
 export function idbTransactionComplete(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed.'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted.'));
+    tx.onerror = () => reject(mapIdbError(tx.error));
+    tx.onabort = () => reject(mapIdbError(tx.error));
   });
+}
+
+function mapIdbError(error: DOMException | null | undefined): Error {
+  if (error?.name === 'QuotaExceededError') {
+    return new Error('Browser storage is full. Free space or remove large photos to save.');
+  }
+  return error ?? new Error('Local storage transaction failed.');
 }

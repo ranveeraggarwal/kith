@@ -1,174 +1,237 @@
 /**
- * @fileoverview Single bidirectional Google Drive sync cycle executor:
- * ensures Drive folders, uploads dirty local avatars, merges `journal.json`,
- * downloads missing remote avatars, and cleans up orphaned Drive avatar files.
+ * @fileoverview Single atomic bidirectional Google Drive sync cycle executor:
+ * canonical folder/file deduplication, targeted avatar upload linking,
+ * single-transaction merge, revision-jump recovery, and delayed Trash cleanup.
  */
 
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import {
-  deleteDriveFileBestEffort,
-  downloadDriveAvatar,
   downloadDriveJournal,
   ensureKithDriveFolders,
-  findDriveJournalFileId,
-  uploadDriveAvatar,
+  findDriveJournalFiles,
   uploadDriveJournal,
 } from '@/lib/drive/drive-api';
-import { mergeJournalSnapshots } from '@/lib/drive/journal-merge';
-import type { JournalSnapshot } from '@/lib/drive/journal-types';
+import { DriveNotFoundError } from '@/lib/drive/drive-http';
+import { trashDriveFileBestEffort } from '@/lib/drive/drive-media-api';
+import {
+  downloadMissingAvatarsBounded,
+  reconcileSkippedRevisions,
+  uploadAndLinkDirtyAvatars,
+} from '@/lib/drive/drive-sync-helpers';
+
+const MAX_REVISION_RECONCILE_RETRIES = 2;
+
+/** Options controlling callbacks and cancellation during a sync cycle. */
+export interface DriveSyncCycleOptions {
+  signal?: AbortSignal;
+  /** Invoked immediately once `journal.json` merges into IndexedDB (before avatar downloads). */
+  onJournalMerged?: (activeAvatarKeys: ReadonlySet<string>) => void;
+}
 
 /** Outcome returned after completing one bidirectional Drive sync cycle. */
 export interface DriveSyncCycleResult {
   syncedAt: string;
   remoteDataArrived: boolean;
+  stillDirty: boolean;
+  activeAvatarKeys: ReadonlySet<string>;
 }
 
-async function uploadDirtyAvatars(
-  db: LocalJournalDb,
-  accessToken: string,
-  avatarsFolderId: string,
-  fetchImpl: typeof fetch,
-): Promise<void> {
-  const avatars = await db.listAvatars();
-  const dirtyAvatars = avatars.filter((item) => item.dirty || item.driveFileId === null);
-  if (dirtyAvatars.length === 0) {
-    return;
-  }
-  const snapshot = await db.readSnapshot();
-  const uploadedByKey = new Map<string, string>();
-
-  for (const avatar of dirtyAvatars) {
-    const fileId = await uploadDriveAvatar(
-      accessToken,
-      avatarsFolderId,
-      avatar.key,
-      avatar.blob,
-      avatar.mimeType,
-      fetchImpl,
-    );
-    await db.putAvatar({ ...avatar, driveFileId: fileId, dirty: false });
-    uploadedByKey.set(avatar.key, fileId);
-  }
-
-  let updatedFriendRecord = false;
-  const nextFriends = snapshot.friends.map((friend) => {
-    if (friend.avatarKey !== null && uploadedByKey.has(friend.avatarKey)) {
-      updatedFriendRecord = true;
-      return { ...friend, avatarDriveFileId: uploadedByKey.get(friend.avatarKey) ?? null };
-    }
-    return friend;
-  });
-  if (updatedFriendRecord) {
-    await db.replaceSnapshot({ ...snapshot, friends: nextFriends });
-  }
-}
-
-async function downloadMissingAvatars(
-  db: LocalJournalDb,
-  accessToken: string,
-  snapshot: JournalSnapshot,
-  fetchImpl: typeof fetch,
-): Promise<boolean> {
-  let downloadedAny = false;
-  for (const friend of snapshot.friends) {
-    if (friend.avatarKey === null || friend.avatarDriveFileId === null) {
-      continue;
-    }
-    const cached = await db.getAvatar(friend.avatarKey);
-    if (cached !== null) {
-      continue;
-    }
-    const blob = await downloadDriveAvatar(accessToken, friend.avatarDriveFileId, fetchImpl);
-    if (blob !== null) {
-      await db.putAvatar({
-        key: friend.avatarKey,
-        blob,
-        mimeType: friend.avatarMimeType ?? (blob.type || 'image/webp'),
-        driveFileId: friend.avatarDriveFileId,
-        dirty: false,
-      });
-      downloadedAny = true;
-    }
-  }
-  return downloadedAny;
-}
-
-/** Runs one complete pull-merge-push cycle against `Kith Journal/` in Google Drive. */
+/** Runs one complete atomic pull-merge-push cycle against `Kith Journal/` in Google Drive. */
 export async function runDriveSyncCycle(
   db: LocalJournalDb,
   accessToken: string,
   fetchImpl: typeof fetch,
+  options: DriveSyncCycleOptions = {},
 ): Promise<DriveSyncCycleResult> {
-  const meta = await db.getSyncMeta();
-  const { folderId, avatarsFolderId } = await ensureKithDriveFolders(
+  const { signal, onJournalMerged } = options;
+  const initialMeta = await db.getSyncMeta();
+
+  // 1. Always discover canonical oldest folders so concurrent setup never split-brains.
+  const folders = await ensureKithDriveFolders(accessToken, fetchImpl, signal);
+  await db.updateSyncMeta({ folderId: folders.folderId, avatarsFolderId: folders.avatarsFolderId });
+
+  if (folders.createdAvatarsFolder && initialMeta.avatarsFolderId !== null) {
+    await db.resetAvatarDriveLinks();
+  }
+
+  // 2. Upload referenced dirty local avatars and atomically patch friend.avatarDriveFileId.
+  const linkedAvatars = await uploadAndLinkDirtyAvatars(
+    db,
     accessToken,
-    { folderId: meta.folderId, avatarsFolderId: meta.avatarsFolderId },
+    folders.avatarsFolderId,
     fetchImpl,
+    signal,
   );
 
-  // 1. Upload any dirty local avatars so friend records carry real Drive file IDs.
-  await uploadDirtyAvatars(db, accessToken, avatarsFolderId, fetchImpl);
+  // 3. Discover canonical journal.json (and any duplicate journal files across duplicate folders).
+  const allRootIds = [folders.folderId, ...folders.duplicateFolderIds];
+  const journalFiles = await findDriveJournalFiles(accessToken, allRootIds, fetchImpl, signal);
 
-  // 2. Read local snapshot and remote journal.json, then merge deterministically.
-  const localSnapshot = await db.readSnapshot();
-  const existingJournalId = await findDriveJournalFileId(
-    accessToken,
-    folderId,
-    meta.journalFileId,
-    fetchImpl,
-  );
-
-  let nextJournalFileId = existingJournalId;
+  let nextJournalFileId = journalFiles.primaryFileId;
   let remoteDataArrived = false;
-  let orphansToDelete: string[] = [];
-  let finalSnapshot: JournalSnapshot = localSnapshot;
+  let avatarIdsReadyToTrash: string[] = [];
+  let finalSnapshot = await db.readSnapshot();
+  let syncWriteSeq = (await db.getSyncMeta()).localWriteSeq;
+  let serverDateIso = new Date().toISOString();
+  let mustUpload = initialMeta.dirty || linkedAvatars;
 
-  if (existingJournalId === null) {
-    nextJournalFileId = await uploadDriveJournal(
-      accessToken,
-      folderId,
-      null,
-      localSnapshot,
-      fetchImpl,
-    );
-  } else {
-    const remoteSnapshot = await downloadDriveJournal(accessToken, existingJournalId, fetchImpl);
-    const result = mergeJournalSnapshots(localSnapshot, remoteSnapshot);
-    finalSnapshot = result.merged;
-    orphansToDelete = result.orphanedAvatarDriveIds;
-    if (result.localChanged) {
-      await db.replaceSnapshot(result.merged);
-      remoteDataArrived = true;
-    }
-    if (result.remoteChanged || meta.dirty) {
-      nextJournalFileId = await uploadDriveJournal(
-        accessToken,
-        folderId,
-        existingJournalId,
-        result.merged,
-        fetchImpl,
+  for (const dupId of journalFiles.duplicateFileIds) {
+    try {
+      const dupDownloaded = await downloadDriveJournal(accessToken, dupId, fetchImpl, signal);
+      const atomicDup = await db.mergeRemoteSnapshotAtomic(
+        dupDownloaded.snapshot,
+        dupDownloaded.serverDateIso,
+        initialMeta.lastSyncedAt,
       );
+      finalSnapshot = atomicDup.result.merged;
+      syncWriteSeq = atomicDup.writeSeq;
+      if (atomicDup.result.localChanged) {
+        remoteDataArrived = true;
+      }
+      mustUpload = true;
+    } catch {
+      // Skip unreadable duplicates rather than blocking canonical sync.
     }
   }
 
-  // 3. Download any remote avatars missing from local IndexedDB cache.
-  if (await downloadMissingAvatars(db, accessToken, finalSnapshot, fetchImpl)) {
+  let fetchedVersion: number | null = null;
+  let fetchedHeadRevisionId: string | null = null;
+
+  if (nextJournalFileId !== null) {
+    try {
+      const remote = await downloadDriveJournal(accessToken, nextJournalFileId, fetchImpl, signal);
+      serverDateIso = remote.serverDateIso;
+      fetchedVersion = remote.version;
+      fetchedHeadRevisionId = remote.headRevisionId;
+      const atomic = await db.mergeRemoteSnapshotAtomic(
+        remote.snapshot,
+        serverDateIso,
+        initialMeta.lastSyncedAt,
+      );
+      finalSnapshot = atomic.result.merged;
+      syncWriteSeq = atomic.writeSeq;
+      avatarIdsReadyToTrash = atomic.result.avatarDriveIdsReadyToTrash;
+      if (atomic.result.localChanged) {
+        remoteDataArrived = true;
+      }
+      if (atomic.result.remoteChanged) {
+        mustUpload = true;
+      }
+    } catch (error: unknown) {
+      if (error instanceof DriveNotFoundError) {
+        nextJournalFileId = null;
+        mustUpload = true;
+      } else {
+        throw error;
+      }
+    }
+  } else {
+    mustUpload = true;
+  }
+
+  if (mustUpload) {
+    let uploadAttempt = 0;
+    while (uploadAttempt <= MAX_REVISION_RECONCILE_RETRIES) {
+      uploadAttempt += 1;
+      try {
+        const uploaded = await uploadDriveJournal(
+          accessToken,
+          folders.folderId,
+          nextJournalFileId,
+          finalSnapshot,
+          fetchImpl,
+          signal,
+        );
+        nextJournalFileId = uploaded.fileId;
+        const concurrentWriteDetected =
+          fetchedVersion !== null &&
+          uploaded.version !== null &&
+          uploaded.version > fetchedVersion + 1;
+        if (!concurrentWriteDetected) {
+          break;
+        }
+        const reconciled = await reconcileSkippedRevisions(
+          db,
+          accessToken,
+          nextJournalFileId,
+          fetchedHeadRevisionId,
+          uploaded.headRevisionId,
+          serverDateIso,
+          initialMeta.lastSyncedAt,
+          fetchImpl,
+          signal,
+        );
+        fetchedVersion = uploaded.version;
+        fetchedHeadRevisionId = uploaded.headRevisionId;
+        if (reconciled === null) {
+          break;
+        }
+        finalSnapshot = reconciled.merged;
+        syncWriteSeq = reconciled.writeSeq;
+        if (reconciled.localChanged) {
+          remoteDataArrived = true;
+        }
+      } catch (error: unknown) {
+        if (error instanceof DriveNotFoundError && nextJournalFileId !== null) {
+          nextJournalFileId = null;
+          fetchedVersion = null;
+          fetchedHeadRevisionId = null;
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  for (const dupId of [
+    ...journalFiles.duplicateFileIds,
+    ...folders.duplicateAvatarsFolderIds,
+    ...folders.duplicateFolderIds,
+  ]) {
+    await trashDriveFileBestEffort(accessToken, dupId, fetchImpl, signal);
+  }
+
+  const activeAvatarKeys = new Set(
+    finalSnapshot.friends
+      .map((friend) => friend.avatarKey)
+      .filter((key): key is string => key !== null),
+  );
+  await db.gcUnreferencedAvatars(activeAvatarKeys);
+  if (remoteDataArrived) {
+    onJournalMerged?.(activeAvatarKeys);
+  }
+
+  const knownMissing = new Set(initialMeta.missingAvatarDriveIds);
+  const { downloadedAny, newlyMissingIds } = await downloadMissingAvatarsBounded(
+    db,
+    accessToken,
+    finalSnapshot,
+    knownMissing,
+    fetchImpl,
+    signal,
+  );
+  if (downloadedAny) {
     remoteDataArrived = true;
   }
 
-  // 4. Clean up orphaned Drive avatar files best-effort.
-  for (const orphanId of orphansToDelete) {
-    await deleteDriveFileBestEffort(accessToken, orphanId, fetchImpl);
+  for (const trashId of avatarIdsReadyToTrash) {
+    await trashDriveFileBestEffort(accessToken, trashId, fetchImpl, signal);
   }
 
-  const syncedAt = new Date().toISOString();
-  await db.updateSyncMeta({
-    folderId,
-    avatarsFolderId,
+  const syncedAt = serverDateIso;
+  const nextMissingIds = Array.from(new Set([...knownMissing, ...newlyMissingIds]));
+  const finalMeta = await db.clearDirtyIfSeqEquals(syncWriteSeq, {
+    folderId: folders.folderId,
+    avatarsFolderId: folders.avatarsFolderId,
     journalFileId: nextJournalFileId,
     lastSyncedAt: syncedAt,
-    dirty: false,
+    missingAvatarDriveIds: nextMissingIds,
   });
 
-  return { syncedAt, remoteDataArrived };
+  return {
+    syncedAt,
+    remoteDataArrived,
+    stillDirty: finalMeta.dirty,
+    activeAvatarKeys,
+  };
 }

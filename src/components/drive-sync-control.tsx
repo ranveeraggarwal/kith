@@ -1,7 +1,6 @@
 /**
- * @fileoverview Header control displaying local-only status or Google Drive
- * (`Kith Journal/`) connection, live sync state, manual sync trigger, and
- * disconnect menu.
+ * @fileoverview Header control displaying local-only backup menu or Google
+ * Drive (`Kith Journal/`) connection, live sync status, and conflict modal.
  */
 
 'use client';
@@ -12,14 +11,15 @@ import {
   Cloud,
   CloudOff,
   HardDrive,
-  LogOut,
   RefreshCw,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { DriveAccountConflictModal } from '@/components/drive-account-conflict-modal';
+import { DriveBackupRow, DriveSyncPopover } from '@/components/drive-sync-popover';
 import { buildGoogleConnectPath } from '@/lib/auth/redirect';
-import { getDriveSyncManager } from '@/lib/data/get-repository';
+import { getDriveSyncManager, getLocalJournalRepository } from '@/lib/data/get-repository';
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
 
 import styles from './drive-sync-control.module.css';
@@ -28,10 +28,13 @@ const SERVER_SNAPSHOT: SyncStateSnapshot = {
   configured: false,
   connected: false,
   email: null,
+  sub: null,
   status: 'local',
   lastSyncedAt: null,
   errorMessage: null,
   hasPendingChanges: false,
+  accountConflict: null,
+  storageWarning: null,
 };
 
 function subscribeSync(listener: () => void): () => void {
@@ -46,23 +49,18 @@ function getServerSyncSnapshot(): SyncStateSnapshot {
   return SERVER_SNAPSHOT;
 }
 
-function formatLastSynced(iso: string | null): string {
-  if (iso === null) {
-    return 'Not synced yet';
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return 'Synced';
-  }
-  return `Last synced ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-}
-
 function getStatusLabel(snapshot: SyncStateSnapshot): string {
   if (snapshot.status === 'syncing') {
     return 'Syncing…';
   }
   if (snapshot.status === 'offline') {
     return 'Offline';
+  }
+  if (snapshot.status === 'corrupted') {
+    return 'Needs recovery';
+  }
+  if (snapshot.status === 'account-conflict') {
+    return 'Confirm sync';
   }
   if (snapshot.status === 'error') {
     return 'Sync error';
@@ -73,16 +71,18 @@ function getStatusLabel(snapshot: SyncStateSnapshot): string {
   return 'Synced';
 }
 
-/** Renders the local-only indicator or Google Drive sync menu in the top header. */
+/** Renders local-only backup tools or Google Drive sync controls in the header. */
 export function DriveSyncControl(): ReactElement {
   const syncManager = getDriveSyncManager();
+  const localRepo = getLocalJournalRepository();
   const snapshot = useSyncExternalStore(
     subscribeSync,
     getClientSyncSnapshot,
     getServerSyncSnapshot,
   );
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
-  const [isDisconnecting, setIsDisconnecting] = useState<boolean>(false);
+  const [isBusy, setIsBusy] = useState<boolean>(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -116,26 +116,83 @@ export function DriveSyncControl(): ReactElement {
     window.location.assign(buildGoogleConnectPath(requestedPath, window.location.origin));
   }
 
-  async function handleDisconnect(): Promise<void> {
-    setIsDisconnecting(true);
+  async function handleExportJson(): Promise<void> {
+    setBackupNotice(null);
     try {
-      await syncManager.disconnectDrive();
+      const json = await localRepo.exportJournalJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `kith-journal-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setBackupNotice('Exported JSON backup.');
+    } catch (error: unknown) {
+      setBackupNotice(error instanceof Error ? error.message : 'Could not export backup.');
+    }
+  }
+
+  async function handleDisconnect(wipeLocal: boolean): Promise<void> {
+    setIsBusy(true);
+    try {
+      await syncManager.disconnectDrive({ wipeLocal });
       setIsMenuOpen(false);
     } finally {
-      setIsDisconnecting(false);
+      setIsBusy(false);
+    }
+  }
+
+  async function handleRecoverCorrupted(): Promise<void> {
+    setIsBusy(true);
+    try {
+      await syncManager.recoverCorruptedJournal();
+    } finally {
+      setIsBusy(false);
     }
   }
 
   if (!snapshot.configured) {
     return (
-      <span
-        id="drive-status-badge"
-        className={styles.localBadge}
-        title="Saved locally in this browser. Configure Google OAuth environment variables to enable Google Drive sync."
-      >
-        <HardDrive size={14} strokeWidth={1.8} aria-hidden="true" />
-        <span>Local</span>
-      </span>
+      <div ref={containerRef} className={styles.wrapper}>
+        <button
+          id="drive-status-badge"
+          type="button"
+          className={styles.localBadge}
+          onClick={() => setIsMenuOpen((open) => !open)}
+          aria-expanded={isMenuOpen}
+          aria-haspopup="dialog"
+          title="Saved locally in this browser. Click to export or import a JSON backup."
+        >
+          <HardDrive size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span>Local</span>
+        </button>
+
+        {isMenuOpen ? (
+          <div className={styles.popover} role="dialog" aria-label="Local journal storage">
+            <div className={styles.popoverHeader}>
+              <span className={styles.popoverTitle}>Local Browser Storage</span>
+            </div>
+            <p className={styles.popoverMeta}>
+              Your journal is stored locally in this browser. Export a JSON backup anytime to keep a
+              portable copy.
+            </p>
+            {snapshot.storageWarning !== null ? (
+              <p className={styles.popoverError} role="alert">{snapshot.storageWarning}</p>
+            ) : null}
+            {backupNotice !== null ? (
+              <p className={styles.popoverMeta} role="status">{backupNotice}</p>
+            ) : null}
+            <div className={styles.popoverActions}>
+              <DriveBackupRow
+                onExportJson={handleExportJson}
+                onImportJson={(raw) => localRepo.importJournalJson(raw)}
+                onNotice={setBackupNotice}
+              />
+            </div>
+          </div>
+        ) : null}
+      </div>
     );
   }
 
@@ -147,7 +204,7 @@ export function DriveSyncControl(): ReactElement {
         type="button"
         className={`${styles.connectLink} ${needsReauth ? styles.syncButtonError : ''}`}
         onClick={handleConnectDrive}
-        title={needsReauth ? 'Reconnect Google Drive sync' : 'Connect Google Drive for multi-device sync'}
+        title="Connect Google Drive for multi-device sync (stored as readable JSON in your Kith Journal/ folder)"
       >
         <Cloud size={16} strokeWidth={1.8} aria-hidden="true" />
         <span className={styles.buttonLabel}>
@@ -158,93 +215,65 @@ export function DriveSyncControl(): ReactElement {
   }
 
   const label = getStatusLabel(snapshot);
-  const statusClass =
-    snapshot.status === 'error'
-      ? styles.syncButtonError
-      : snapshot.status === 'synced' && !snapshot.hasPendingChanges
-        ? styles.syncButtonSynced
-        : '';
+  const isErrorLike =
+    snapshot.status === 'error' ||
+    snapshot.status === 'corrupted' ||
+    snapshot.status === 'account-conflict';
+  const statusClass = isErrorLike
+    ? styles.syncButtonError
+    : snapshot.status === 'synced' && !snapshot.hasPendingChanges
+      ? styles.syncButtonSynced
+      : '';
 
   return (
-    <div ref={containerRef} className={styles.wrapper}>
-      <button
-        id="drive-sync-button"
-        type="button"
-        className={`${styles.syncButton} ${statusClass}`}
-        onClick={() => setIsMenuOpen((open) => !open)}
-        aria-expanded={isMenuOpen}
-        aria-haspopup="dialog"
-        aria-label={`Google Drive sync: ${label}`}
-        title={snapshot.email !== null ? `Google Drive (${snapshot.email}) — ${label}` : label}
-      >
-        {snapshot.status === 'syncing' ? (
-          <RefreshCw size={16} strokeWidth={1.9} className={styles.spin} aria-hidden="true" />
-        ) : snapshot.status === 'offline' ? (
-          <CloudOff size={16} strokeWidth={1.8} aria-hidden="true" />
-        ) : snapshot.status === 'error' ? (
-          <AlertCircle size={16} strokeWidth={1.8} aria-hidden="true" />
-        ) : (
-          <Check size={16} strokeWidth={2.2} aria-hidden="true" />
-        )}
-        <span className={styles.buttonLabel}>{label}</span>
-      </button>
+    <>
+      <div ref={containerRef} className={styles.wrapper}>
+        <button
+          id="drive-sync-button"
+          type="button"
+          className={`${styles.syncButton} ${statusClass}`}
+          onClick={() => setIsMenuOpen((open) => !open)}
+          aria-expanded={isMenuOpen}
+          aria-haspopup="dialog"
+          aria-label={`Google Drive sync: ${label}`}
+          title={snapshot.email !== null ? `Google Drive (${snapshot.email}) — ${label}` : label}
+        >
+          {snapshot.status === 'syncing' ? (
+            <RefreshCw size={16} strokeWidth={1.9} className={styles.spin} aria-hidden="true" />
+          ) : snapshot.status === 'offline' ? (
+            <CloudOff size={16} strokeWidth={1.8} aria-hidden="true" />
+          ) : isErrorLike ? (
+            <AlertCircle size={16} strokeWidth={1.8} aria-hidden="true" />
+          ) : (
+            <Check size={16} strokeWidth={2.2} aria-hidden="true" />
+          )}
+          <span className={styles.buttonLabel}>{label}</span>
+        </button>
 
-      {isMenuOpen ? (
-        <div className={styles.popover} role="dialog" aria-label="Google Drive sync settings">
-          <div className={styles.popoverHeader}>
-            <span className={styles.popoverTitle}>Google Drive Sync</span>
-            {snapshot.email !== null ? (
-              <span className={styles.popoverEmail} title={snapshot.email}>
-                {snapshot.email}
-              </span>
-            ) : null}
-          </div>
+        {isMenuOpen ? (
+          <DriveSyncPopover
+            snapshot={snapshot}
+            isBusy={isBusy}
+            backupNotice={backupNotice}
+            onSyncNow={() => {
+              void syncManager.syncNow();
+            }}
+            onRecoverCorrupted={handleRecoverCorrupted}
+            onDisconnect={handleDisconnect}
+            onExportJson={handleExportJson}
+            onImportJson={(raw) => localRepo.importJournalJson(raw)}
+            onNotice={setBackupNotice}
+          />
+        ) : null}
+      </div>
 
-          <p className={styles.popoverMeta}>
-            Stored in your private <strong>Kith Journal/</strong> folder.{' '}
-            {formatLastSynced(snapshot.lastSyncedAt)}.
-          </p>
-
-          {snapshot.errorMessage !== null ? (
-            <p className={styles.popoverError} role="alert">
-              {snapshot.errorMessage}
-            </p>
-          ) : null}
-
-          <div className={styles.popoverActions}>
-            <button
-              id="sync-now-button"
-              type="button"
-              className={`btn btn-secondary ${styles.popoverActionBtn}`}
-              onClick={() => {
-                void syncManager.syncNow();
-              }}
-              disabled={snapshot.status === 'syncing' || snapshot.status === 'offline'}
-            >
-              <RefreshCw
-                size={15}
-                strokeWidth={1.9}
-                className={snapshot.status === 'syncing' ? styles.spin : undefined}
-                aria-hidden="true"
-              />
-              <span>{snapshot.status === 'syncing' ? 'Syncing…' : 'Sync now'}</span>
-            </button>
-
-            <button
-              id="disconnect-drive-button"
-              type="button"
-              className={`btn btn-ghost ${styles.popoverActionBtn}`}
-              onClick={() => {
-                void handleDisconnect();
-              }}
-              disabled={isDisconnecting}
-            >
-              <LogOut size={15} strokeWidth={1.8} aria-hidden="true" />
-              <span>{isDisconnecting ? 'Disconnecting…' : 'Disconnect Google Drive'}</span>
-            </button>
-          </div>
-        </div>
+      {snapshot.accountConflict !== null ? (
+        <DriveAccountConflictModal
+          conflict={snapshot.accountConflict}
+          onResolve={(strategy) => syncManager.resolveAccountConflict(strategy)}
+          onDisconnect={() => syncManager.disconnectDrive({ wipeLocal: false })}
+        />
       ) : null}
-    </div>
+    </>
   );
 }

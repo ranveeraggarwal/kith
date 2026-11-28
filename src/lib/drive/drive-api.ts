@@ -1,7 +1,7 @@
 /**
  * @fileoverview Direct browser-to-Google-Drive REST v3 API client scoped to
- * `drive.file`, managing the visible `Kith Journal/` folder, `journal.json`,
- * and `avatars/` image binaries.
+ * `drive.file`, managing canonical `Kith Journal/` folders and version-aware
+ * `journal.json` download/upload (with automatic resumable upload >2 MB).
  */
 
 import {
@@ -10,13 +10,14 @@ import {
   DRIVE_FILES_URL,
   DRIVE_UPLOAD_URL,
   driveFetch,
-  driveFileExists,
+  DriveNotFoundError,
   DriveUnauthorizedError,
   FOLDER_MIME,
   isDriveFileSummary,
-  queryFirstFileId,
+  queryMatchingFiles,
 } from '@/lib/drive/drive-http';
-import { parseJournalSnapshot } from '@/lib/drive/journal-types';
+import { uploadJournalResumable } from '@/lib/drive/drive-media-api';
+import { JournalCorruptedError, parseJournalSnapshot } from '@/lib/drive/journal-types';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 export { DriveUnauthorizedError };
@@ -24,116 +25,232 @@ export { DriveUnauthorizedError };
 const ROOT_FOLDER_NAME = 'Kith Journal';
 const AVATARS_FOLDER_NAME = 'avatars';
 const JOURNAL_FILE_NAME = 'journal.json';
+const UPLOAD_TIMEOUT_MS = 30_000;
+const RESUMABLE_UPLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024;
 
-/** Resolved Google Drive IDs for `Kith Journal/` and its `avatars/` subfolder. */
-export interface DriveFolderIds {
+/** Resolved canonical Google Drive folder IDs plus any concurrent duplicates found. */
+export interface DriveFolderResolution {
   folderId: string;
   avatarsFolderId: string;
+  duplicateFolderIds: string[];
+  duplicateAvatarsFolderIds: string[];
+  createdAvatarsFolder: boolean;
 }
 
-/** Finds or creates `Kith Journal/` and `Kith Journal/avatars/` in the user's Drive. */
+/** Resolved canonical `journal.json` file ID plus any duplicate copies. */
+export interface DriveJournalFileResolution {
+  primaryFileId: string | null;
+  duplicateFileIds: string[];
+}
+
+/** Downloaded `journal.json` snapshot paired with Drive version and server clock. */
+export interface DownloadedDriveJournal {
+  snapshot: JournalSnapshot;
+  version: number | null;
+  headRevisionId: string | null;
+  serverDateIso: string;
+}
+
+/** Drive metadata returned after creating or updating `journal.json`. */
+export interface UploadedDriveJournalResult {
+  fileId: string;
+  version: number | null;
+  headRevisionId: string | null;
+}
+
+function parseVersionNumber(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.length > 0) {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseServerDateIso(response: Response): string {
+  const header = response.headers.get('Date');
+  if (header !== null) {
+    const parsed = Date.parse(header);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+/** Finds or creates canonical oldest `Kith Journal/` and `avatars/` folders in Drive. */
 export async function ensureKithDriveFolders(
   accessToken: string,
-  cached: { folderId: string | null; avatarsFolderId: string | null },
   fetchImpl: typeof fetch = fetch,
-): Promise<DriveFolderIds> {
-  let folderId = cached.folderId;
-  if (folderId === null || !(await driveFileExists(accessToken, folderId, fetchImpl))) {
-    folderId = await queryFirstFileId(
-      accessToken,
-      `mimeType = '${FOLDER_MIME}' and trashed = false and appProperties has { key='kithRole' and value='root' }`,
-      fetchImpl,
-    );
-    if (folderId === null) {
-      folderId = await createDriveFolder(accessToken, ROOT_FOLDER_NAME, 'root', undefined, fetchImpl);
-    }
-  }
-
-  let avatarsFolderId = cached.avatarsFolderId;
-  if (avatarsFolderId === null || !(await driveFileExists(accessToken, avatarsFolderId, fetchImpl))) {
-    avatarsFolderId = await queryFirstFileId(
-      accessToken,
-      `mimeType = '${FOLDER_MIME}' and trashed = false and '${folderId}' in parents and appProperties has { key='kithRole' and value='avatars' }`,
-      fetchImpl,
-    );
-    if (avatarsFolderId === null) {
-      avatarsFolderId = await createDriveFolder(
-        accessToken,
-        AVATARS_FOLDER_NAME,
-        'avatars',
-        folderId,
-        fetchImpl,
-      );
-    }
-  }
-
-  return { folderId, avatarsFolderId };
-}
-
-/** Locates `journal.json` inside `Kith Journal/`, returning its Drive file ID or `null`. */
-export async function findDriveJournalFileId(
-  accessToken: string,
-  folderId: string,
-  cachedFileId: string | null,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string | null> {
-  if (cachedFileId !== null && (await driveFileExists(accessToken, cachedFileId, fetchImpl))) {
-    return cachedFileId;
-  }
-  return queryFirstFileId(
+  signal?: AbortSignal,
+): Promise<DriveFolderResolution> {
+  const rootMatches = await queryMatchingFiles(
     accessToken,
-    `trashed = false and '${folderId}' in parents and appProperties has { key='kithRole' and value='journal' }`,
+    `mimeType = '${FOLDER_MIME}' and trashed = false and appProperties has { key='kithRole' and value='root' }`,
     fetchImpl,
+    signal,
   );
+  const folderId =
+    rootMatches.length > 0
+      ? rootMatches[0].id
+      : await createDriveFolder(accessToken, ROOT_FOLDER_NAME, 'root', undefined, fetchImpl, signal);
+  const duplicateFolderIds = rootMatches.slice(1).map((file) => file.id);
+
+  const avatarMatches = await queryMatchingFiles(
+    accessToken,
+    `mimeType = '${FOLDER_MIME}' and trashed = false and '${folderId}' in parents and appProperties has { key='kithRole' and value='avatars' }`,
+    fetchImpl,
+    signal,
+  );
+  const createdAvatarsFolder = avatarMatches.length === 0;
+  const avatarsFolderId =
+    avatarMatches.length > 0
+      ? avatarMatches[0].id
+      : await createDriveFolder(
+          accessToken,
+          AVATARS_FOLDER_NAME,
+          'avatars',
+          folderId,
+          fetchImpl,
+          signal,
+        );
+  const duplicateAvatarsFolderIds = avatarMatches.slice(1).map((file) => file.id);
+
+  return {
+    folderId,
+    avatarsFolderId,
+    duplicateFolderIds,
+    duplicateAvatarsFolderIds,
+    createdAvatarsFolder,
+  };
 }
 
-/** Downloads and validates `Kith Journal/journal.json` from Google Drive. */
+/** Locates all non-trashed `journal.json` files across canonical and duplicate folders. */
+export async function findDriveJournalFiles(
+  accessToken: string,
+  folderIds: readonly string[],
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<DriveJournalFileResolution> {
+  const parentClause = folderIds.map((id) => `'${id}' in parents`).join(' or ');
+  const matches = await queryMatchingFiles(
+    accessToken,
+    `trashed = false and (${parentClause}) and appProperties has { key='kithRole' and value='journal' }`,
+    fetchImpl,
+    signal,
+  );
+  if (matches.length === 0) {
+    return { primaryFileId: null, duplicateFileIds: [] };
+  }
+  const canonicalFolderId = folderIds[0];
+  const inCanonical = matches.filter((file) => file.parents?.includes(canonicalFolderId) ?? true);
+  const primary = inCanonical[0] ?? matches[0];
+  return {
+    primaryFileId: primary.id,
+    duplicateFileIds: matches.filter((file) => file.id !== primary.id).map((file) => file.id),
+  };
+}
+
+/** Downloads `journal.json` metadata (`version`, `headRevisionId`) and validated JSON snapshot. */
 export async function downloadDriveJournal(
   accessToken: string,
   fileId: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<JournalSnapshot> {
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`,
-    accessToken,
-    {},
-    fetchImpl,
-  );
-  if (!response.ok) {
-    throw new Error(`Could not download journal from Google Drive (${response.status}).`);
+  signal?: AbortSignal,
+): Promise<DownloadedDriveJournal> {
+  const [metaRes, mediaRes] = await Promise.all([
+    driveFetch(
+      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,version,headRevisionId,trashed`,
+      accessToken,
+      { signal },
+      fetchImpl,
+    ),
+    driveFetch(
+      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`,
+      accessToken,
+      { signal },
+      fetchImpl,
+    ),
+  ]);
+
+  if (metaRes.status === 404 || mediaRes.status === 404) {
+    throw new DriveNotFoundError('Google Drive journal file was deleted or moved.');
   }
-  const raw: unknown = await response.json();
-  return parseJournalSnapshot(raw);
+  if (!mediaRes.ok) {
+    throw new Error(`Could not download journal from Google Drive (${mediaRes.status}).`);
+  }
+
+  let version: number | null = null;
+  let headRevisionId: string | null = null;
+  if (metaRes.ok) {
+    const metaJson: unknown = await metaRes.json().catch(() => null);
+    if (isDriveFileSummary(metaJson)) {
+      if (metaJson.trashed === true) {
+        throw new DriveNotFoundError('Google Drive journal file is in Trash.');
+      }
+      version = parseVersionNumber(metaJson.version);
+      headRevisionId = typeof metaJson.headRevisionId === 'string' ? metaJson.headRevisionId : null;
+    }
+  }
+
+  let raw: unknown;
+  try {
+    raw = await mediaRes.json();
+  } catch {
+    throw new JournalCorruptedError('Google Drive journal.json contains invalid JSON syntax.');
+  }
+  return {
+    snapshot: parseJournalSnapshot(raw),
+    version,
+    headRevisionId,
+    serverDateIso: parseServerDateIso(mediaRes),
+  };
 }
 
-/** Creates or updates `Kith Journal/journal.json` in Google Drive and returns its file ID. */
+/** Creates or updates `Kith Journal/journal.json` (resumable >2 MB) and returns version metadata. */
 export async function uploadDriveJournal(
   accessToken: string,
   folderId: string,
   existingFileId: string | null,
   snapshot: JournalSnapshot,
   fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const jsonText = JSON.stringify(snapshot, null, 2);
+  signal?: AbortSignal,
+): Promise<UploadedDriveJournalResult> {
+  const jsonText = JSON.stringify(snapshot);
+  const encoded = new TextEncoder().encode(jsonText);
+  if (encoded.byteLength > RESUMABLE_UPLOAD_THRESHOLD_BYTES) {
+    return uploadJournalResumable(accessToken, folderId, existingFileId, encoded, fetchImpl, signal);
+  }
+
   if (existingFileId !== null) {
     const response = await driveFetch(
-      `${DRIVE_UPLOAD_URL}/${encodeURIComponent(existingFileId)}?uploadType=media&fields=id`,
+      `${DRIVE_UPLOAD_URL}/${encodeURIComponent(existingFileId)}?uploadType=media&fields=id,version,headRevisionId`,
       accessToken,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json; charset=UTF-8' },
         body: jsonText,
+        timeoutMs: UPLOAD_TIMEOUT_MS,
+        signal,
       },
       fetchImpl,
     );
+    if (response.status === 404) {
+      throw new DriveNotFoundError('Google Drive journal file was deleted before update.');
+    }
     if (!response.ok) {
       throw new Error(`Could not update journal in Google Drive (${response.status}).`);
     }
-    const json: unknown = await response.json();
-    return isDriveFileSummary(json) ? json.id : existingFileId;
+    const json: unknown = await response.json().catch(() => null);
+    return {
+      fileId: isDriveFileSummary(json) ? json.id : existingFileId,
+      version: isDriveFileSummary(json) ? parseVersionNumber(json.version) : null,
+      headRevisionId: isDriveFileSummary(json) ? (json.headRevisionId ?? null) : null,
+    };
   }
 
-  const encoded = new TextEncoder().encode(jsonText);
   const { body, contentType } = buildMultipartBody(
     {
       name: JOURNAL_FILE_NAME,
@@ -145,12 +262,14 @@ export async function uploadDriveJournal(
     'application/json; charset=UTF-8',
   );
   const response = await driveFetch(
-    `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id`,
+    `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id,version,headRevisionId`,
     accessToken,
     {
       method: 'POST',
       headers: { 'Content-Type': contentType },
       body,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      signal,
     },
     fetchImpl,
   );
@@ -161,84 +280,9 @@ export async function uploadDriveJournal(
   if (!isDriveFileSummary(json)) {
     throw new Error('Google Drive did not return a journal file ID.');
   }
-  return json.id;
-}
-
-/** Uploads a friend avatar image into `Kith Journal/avatars/` and returns its Drive file ID. */
-export async function uploadDriveAvatar(
-  accessToken: string,
-  avatarsFolderId: string,
-  fileName: string,
-  blob: Blob,
-  mimeType: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const rawBytes = new Uint8Array(await blob.arrayBuffer());
-  const { body, contentType } = buildMultipartBody(
-    {
-      name: fileName,
-      parents: [avatarsFolderId],
-      mimeType,
-      appProperties: { kithRole: 'avatar' },
-    },
-    rawBytes,
-    mimeType,
-  );
-  const response = await driveFetch(
-    `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id`,
-    accessToken,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': contentType },
-      body,
-    },
-    fetchImpl,
-  );
-  if (!response.ok) {
-    throw new Error(`Could not upload avatar to Google Drive (${response.status}).`);
-  }
-  const json: unknown = await response.json();
-  if (!isDriveFileSummary(json)) {
-    throw new Error('Google Drive did not return an avatar file ID.');
-  }
-  return json.id;
-}
-
-/** Downloads a friend avatar image Blob from Google Drive by file ID. */
-export async function downloadDriveAvatar(
-  accessToken: string,
-  fileId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<Blob | null> {
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`,
-    accessToken,
-    {},
-    fetchImpl,
-  );
-  if (response.status === 404) {
-    return null;
-  }
-  if (!response.ok) {
-    throw new Error(`Could not download avatar from Google Drive (${response.status}).`);
-  }
-  return response.blob();
-}
-
-/** Best-effort deletes a replaced or orphaned Drive file. */
-export async function deleteDriveFileBestEffort(
-  accessToken: string,
-  fileId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  try {
-    await driveFetch(
-      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`,
-      accessToken,
-      { method: 'DELETE' },
-      fetchImpl,
-    );
-  } catch {
-    // Best-effort Drive cleanup should never fail sync.
-  }
+  return {
+    fileId: json.id,
+    version: parseVersionNumber(json.version),
+    headRevisionId: json.headRevisionId ?? null,
+  };
 }

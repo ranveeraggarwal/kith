@@ -96,6 +96,7 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith opens stra
 1. In [Google Cloud Console](https://console.cloud.google.com/):
    - Enable the **Google Drive API**.
    - Configure the **OAuth consent screen** with scopes `openid`, `email`, and `https://www.googleapis.com/auth/drive.file` (non-sensitive scope).
+   - **Important — Publish to "In production":** While an External OAuth consent screen remains in **Testing** mode, Google forcibly revokes all refresh tokens after **7 days** (triggering weekly `reauth_required` prompts) and restricts sign-in to manually allowlisted test users. Because `drive.file` is a non-sensitive scope, publishing to **In production** requires only standard brand verification (verified domain + hosted `/privacy` and `/terms` pages, both shipped in `src/app/`).
    - Create an **OAuth 2.0 Client ID** (Web application) and add `http://localhost:3000/api/auth/google/callback` under **Authorized redirect URIs**.
 2. Copy `.env.example` to `.env.local`:
    ```bash
@@ -105,7 +106,14 @@ Open `http://localhost:3000`. With no `.env.local` file present, Kith opens stra
    - `GOOGLE_CLIENT_ID`
    - `GOOGLE_CLIENT_SECRET`
    - `KITH_SESSION_SECRET` (generate with `openssl rand -base64 32`)
+   - *(Optional)* `KITH_APP_ORIGIN` (canonical public origin, e.g., `https://kith.example.com`) and `KITH_SESSION_SECRET_PREVIOUS` (for zero-downtime secret rotation)
 4. Restart `npm run dev` and click **Connect Google Drive** in the top header.
+
+### Security, Privacy & Sync Notes
+
+- **Plaintext Google Drive files (not E2EE):** `Kith Journal/journal.json` and `Kith Journal/avatars/*` are stored as readable JSON and image files in the user's own Google Drive rather than end-to-end encrypted. During sync, the browser requests a short-lived Google access token over same-origin `POST /api/auth/google/token` (protected by `__Host-` HTTP-only AES-256-GCM cookies, Fetch Metadata CSRF checks, strict per-request nonce CSP, and strict allowlist HTML sanitization). Optional client-side passphrase encryption can be re-introduced later as an opt-in.
+- **Per-record conflict resolution & 90-day tombstones:** Concurrent edits resolve per record using monotonic timestamps with deterministic tie-breaking (whole friend record wins on concurrent edits to different fields of the same friend). Deletion tombstones are retained for 90 days alongside a `tombstonePrunedBefore` watermark so dormant devices reconnecting later do not resurrect deleted items. Orphaned Drive avatars wait 30 days before moving to Google Drive Trash.
+- **Local JSON backup:** Users running in local-only mode (or before clearing browser data) can click **Local** (or the Drive sync menu) to **Export JSON** or **Import JSON** at any time.
 
 ---
 
@@ -129,5 +137,7 @@ npm run test:e2e          # Run Playwright end-to-end browser verification
    - `GOOGLE_CLIENT_ID`
    - `GOOGLE_CLIENT_SECRET`
    - `KITH_SESSION_SECRET` (`openssl rand -base64 32`)
-3. Add `https://<your-vercel-domain>/api/auth/google/callback` to **Authorized redirect URIs** in Google Cloud Console.
+   - `KITH_APP_ORIGIN` (`https://<your-production-domain>`)
+3. Add `https://<your-production-domain>/api/auth/google/callback` to **Authorized redirect URIs** in Google Cloud Console and publish the OAuth consent screen to **In production** (referencing `https://<your-production-domain>/privacy` and `/terms`).
+   - **Note on Vercel Preview URLs:** Google OAuth requires exact registered redirect URIs and forbids wildcards, so Google Drive sign-in will only succeed on origins explicitly registered in Google Cloud Console (ephemeral Vercel preview URLs run cleanly in local-only IndexedDB mode unless registered).
 4. On iOS Safari (**Share → Add to Home Screen**) or Android Chrome (**Install App**), install Kith for standalone PWA access.

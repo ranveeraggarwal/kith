@@ -1,40 +1,46 @@
 /**
  * @fileoverview Server-side Google OAuth 2.0 token exchange, refresh, revocation,
- * and sealed HTTP-only cookie payload types and guards.
+ * scope validation, and sealed HTTP-only cookie payload types and guards.
  */
 
+import { GOOGLE_DRIVE_FILE_SCOPE } from '@/lib/google-auth/config';
 import type { GoogleOAuthConfig } from '@/lib/google-auth/config';
 import { sealJsonCookie, unsealJsonCookie } from '@/lib/google-auth/cookie-crypto';
 
-/** HTTP-only cookie storing the encrypted Google OAuth refresh/access session. */
-export const GOOGLE_SESSION_COOKIE_NAME = 'kith_google_session';
-/** Short-lived HTTP-only cookie storing PKCE verifier and OAuth CSRF state. */
-export const GOOGLE_OAUTH_STATE_COOKIE_NAME = 'kith_google_oauth_state';
-/** Session cookie lifetime (180 days). */
+/** Default HTTP-only session cookie lifetime (180 days, strictly server-enforced). */
 export const GOOGLE_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 180;
 /** OAuth state cookie lifetime (10 minutes). */
 export const GOOGLE_OAUTH_STATE_MAX_AGE_SECONDS = 60 * 10;
 
-const SESSION_PURPOSE = 'kith:google-session:v1';
-const STATE_PURPOSE = 'kith:google-oauth-state:v1';
+const SESSION_PURPOSE = 'kith:google-session:v2';
+const STATE_PURPOSE = 'kith:google-oauth-state:v2';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/userinfo';
 const GOOGLE_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
+const GOOGLE_AUTH_TIMEOUT_MS = 10_000;
+const GOOGLE_REVOKE_TIMEOUT_MS = 3_000;
+const MAX_COOKIE_VALUE_BYTES = 3_600;
+const FUTURE_CLOCK_SKEW_MS = 60_000;
 
-/** Encrypted Google OAuth session stored inside `kith_google_session`. */
+/** Encrypted Google OAuth session stored inside the HTTP-only session cookie. */
 export interface GoogleSessionPayload {
   email: string;
   sub: string;
   refreshToken: string;
-  accessToken: string;
+  /** Optional cached access token (omitted if cookie size would approach RFC 6265 4 KB cap). */
+  accessToken: string | null;
   accessTokenExpiresAt: number;
+  createdAt: number;
+  sessionExpiresAt: number;
+  lastRefreshedAt?: number;
 }
 
-/** Short-lived OAuth PKCE state stored inside `kith_google_oauth_state`. */
+/** Short-lived OAuth PKCE state stored inside the HTTP-only OAuth state cookie. */
 export interface OAuthStatePayload {
   state: string;
   codeVerifier: string;
   nextPath: string;
+  redirectUri: string;
   createdAt: number;
 }
 
@@ -43,9 +49,10 @@ export interface GoogleTokenResponse {
   accessToken: string;
   expiresInSeconds: number;
   refreshToken: string | null;
+  scope: string;
 }
 
-/** Error thrown when Google rejects a refresh token (`invalid_grant`). */
+/** Error thrown when Google permanently rejects a refresh token (`invalid_grant`). */
 export class GoogleReauthRequiredError extends Error {
   constructor(message: string = 'Google Drive connection expired. Please reconnect.') {
     super(message);
@@ -54,7 +61,10 @@ export class GoogleReauthRequiredError extends Error {
 }
 
 /** Builds secure HTTP-only cookie options for Google OAuth cookies. */
-export function buildGoogleCookieOptions(maxAgeSeconds: number): {
+export function buildGoogleCookieOptions(
+  maxAgeSeconds: number,
+  secure: boolean = process.env.NODE_ENV === 'production',
+): {
   httpOnly: boolean;
   sameSite: 'lax';
   secure: boolean;
@@ -64,10 +74,19 @@ export function buildGoogleCookieOptions(maxAgeSeconds: number): {
   return {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     path: '/',
-    maxAge: maxAgeSeconds,
+    maxAge: Math.max(0, Math.floor(maxAgeSeconds)),
   };
+}
+
+/** Returns `true` when the OAuth `scope` string includes `drive.file`. */
+export function hasRequiredDriveScope(scope: string): boolean {
+  const scopes = scope
+    .split(/\s+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return scopes.includes(GOOGLE_DRIVE_FILE_SCOPE);
 }
 
 function isGoogleSessionPayload(value: unknown): value is GoogleSessionPayload {
@@ -75,12 +94,16 @@ function isGoogleSessionPayload(value: unknown): value is GoogleSessionPayload {
     return false;
   }
   const obj = value as Record<string, unknown>;
+  const accessTokenValid =
+    obj.accessToken === null || (typeof obj.accessToken === 'string' && obj.accessToken.length > 0);
   return (
     typeof obj.email === 'string' && obj.email.length > 0 &&
     typeof obj.sub === 'string' && obj.sub.length > 0 &&
     typeof obj.refreshToken === 'string' && obj.refreshToken.length > 0 &&
-    typeof obj.accessToken === 'string' && obj.accessToken.length > 0 &&
-    typeof obj.accessTokenExpiresAt === 'number' && Number.isFinite(obj.accessTokenExpiresAt)
+    accessTokenValid &&
+    typeof obj.accessTokenExpiresAt === 'number' && Number.isFinite(obj.accessTokenExpiresAt) &&
+    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) &&
+    typeof obj.sessionExpiresAt === 'number' && Number.isFinite(obj.sessionExpiresAt)
   );
 }
 
@@ -93,25 +116,49 @@ function isOAuthStatePayload(value: unknown): value is OAuthStatePayload {
     typeof obj.state === 'string' && obj.state.length > 0 &&
     typeof obj.codeVerifier === 'string' && obj.codeVerifier.length > 0 &&
     typeof obj.nextPath === 'string' && obj.nextPath.startsWith('/') &&
+    typeof obj.redirectUri === 'string' && obj.redirectUri.startsWith('http') &&
     typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
   );
 }
 
-/** Seals a `GoogleSessionPayload` for HTTP-only cookie storage. */
+/**
+ * Seals a `GoogleSessionPayload` for HTTP-only cookie storage.
+ * Automatically omits the cached `accessToken` if the sealed value would
+ * approach RFC 6265's 4096-byte cookie limit.
+ */
 export async function sealGoogleSession(
   secret: string,
   payload: GoogleSessionPayload,
 ): Promise<string> {
-  return sealJsonCookie(secret, SESSION_PURPOSE, payload);
+  const sealed = await sealJsonCookie(secret, SESSION_PURPOSE, payload);
+  if (sealed.length <= MAX_COOKIE_VALUE_BYTES) {
+    return sealed;
+  }
+  return sealJsonCookie(secret, SESSION_PURPOSE, {
+    ...payload,
+    accessToken: null,
+    accessTokenExpiresAt: 0,
+  });
 }
 
-/** Unseals and validates a `GoogleSessionPayload`, or returns `null`. */
+/**
+ * Unseals and validates a `GoogleSessionPayload`, strictly enforcing
+ * server-side `sessionExpiresAt` and optional key rotation fallback.
+ */
 export async function unsealGoogleSession(
   secret: string,
   cookieValue: string | null | undefined,
+  previousSecret: string | null = null,
+  nowMs: number = Date.now(),
 ): Promise<GoogleSessionPayload | null> {
-  const parsed = await unsealJsonCookie(secret, SESSION_PURPOSE, cookieValue);
-  return isGoogleSessionPayload(parsed) ? parsed : null;
+  const parsed = await unsealJsonCookie(secret, SESSION_PURPOSE, cookieValue, previousSecret);
+  if (!isGoogleSessionPayload(parsed)) {
+    return null;
+  }
+  if (nowMs >= parsed.sessionExpiresAt || parsed.createdAt > nowMs + FUTURE_CLOCK_SKEW_MS) {
+    return null;
+  }
+  return parsed;
 }
 
 /** Seals a short-lived PKCE/CSRF `OAuthStatePayload`. */
@@ -126,13 +173,17 @@ export async function sealOAuthState(
 export async function unsealOAuthState(
   secret: string,
   cookieValue: string | null | undefined,
+  previousSecret: string | null = null,
   nowMs: number = Date.now(),
 ): Promise<OAuthStatePayload | null> {
-  const parsed = await unsealJsonCookie(secret, STATE_PURPOSE, cookieValue);
+  const parsed = await unsealJsonCookie(secret, STATE_PURPOSE, cookieValue, previousSecret);
   if (!isOAuthStatePayload(parsed)) {
     return null;
   }
-  if (nowMs - parsed.createdAt > GOOGLE_OAUTH_STATE_MAX_AGE_SECONDS * 1000) {
+  if (
+    nowMs - parsed.createdAt > GOOGLE_OAUTH_STATE_MAX_AGE_SECONDS * 1000 ||
+    parsed.createdAt > nowMs + FUTURE_CLOCK_SKEW_MS
+  ) {
     return null;
   }
   return parsed;
@@ -151,7 +202,8 @@ function parseTokenBody(raw: unknown): GoogleTokenResponse {
     typeof obj.refresh_token === 'string' && obj.refresh_token.length > 0
       ? obj.refresh_token
       : null;
-  return { accessToken: obj.access_token, expiresInSeconds: expiresIn, refreshToken };
+  const scope = typeof obj.scope === 'string' ? obj.scope : '';
+  return { accessToken: obj.access_token, expiresInSeconds: expiresIn, refreshToken, scope };
 }
 
 /** Exchanges an OAuth authorization code + PKCE verifier for Google tokens. */
@@ -175,6 +227,7 @@ export async function exchangeAuthCodeForTokens(
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
     cache: 'no-store',
+    signal: AbortSignal.timeout(GOOGLE_AUTH_TIMEOUT_MS),
   });
   const json: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -200,6 +253,7 @@ export async function refreshGoogleAccessToken(
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
     cache: 'no-store',
+    signal: AbortSignal.timeout(GOOGLE_AUTH_TIMEOUT_MS),
   });
   const json: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -207,7 +261,7 @@ export async function refreshGoogleAccessToken(
       typeof json === 'object' && json !== null && 'error' in json && typeof json.error === 'string'
         ? json.error
         : '';
-    if (errorCode === 'invalid_grant' || response.status === 400 || response.status === 401) {
+    if (errorCode === 'invalid_grant' || errorCode === 'unauthorized_client') {
       throw new GoogleReauthRequiredError();
     }
     throw new Error('Could not refresh Google Drive access token.');
@@ -223,6 +277,7 @@ export async function fetchGoogleUserProfile(
   const response = await fetchImpl(GOOGLE_USERINFO_ENDPOINT, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
+    signal: AbortSignal.timeout(GOOGLE_AUTH_TIMEOUT_MS),
   });
   const json: unknown = await response.json().catch(() => null);
   if (!response.ok || typeof json !== 'object' || json === null) {
@@ -238,20 +293,22 @@ export async function fetchGoogleUserProfile(
   return { email: obj.email, sub: obj.sub };
 }
 
-/** Best-effort revokes a Google refresh or access token on disconnect. */
+/** Best-effort revokes a Google refresh or access token on disconnect, returning success. */
 export async function revokeGoogleToken(
   token: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const body = new URLSearchParams({ token });
-    await fetchImpl(GOOGLE_REVOKE_ENDPOINT, {
+    const response = await fetchImpl(GOOGLE_REVOKE_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GOOGLE_REVOKE_TIMEOUT_MS),
     });
+    return response.ok;
   } catch {
-    // Best-effort revocation should never block disconnecting locally.
+    return false;
   }
 }

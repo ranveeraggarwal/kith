@@ -129,11 +129,23 @@ export function useNoteDraft(
   }, [isDirty, friendId, noteId, fields, initialNote]);
 
   useEffect(() => {
-    return () => {
+    function flushPending(): void {
       if (!skipFlushRef.current && isDirtyRef.current) {
         persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
         isDirtyRef.current = false;
       }
+    }
+    function handleVisibilityChange(): void {
+      if (document.visibilityState === 'hidden') {
+        flushPending();
+      }
+    }
+    window.addEventListener('pagehide', flushPending);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPending);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushPending();
     };
   }, [friendId, noteId, initialNote]);
 
