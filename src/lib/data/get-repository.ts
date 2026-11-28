@@ -1,8 +1,9 @@
 /**
  * @fileoverview Singleton factory returning the active `KithRepository`
- * adapter and a shared sign-out helper that clears local note drafts.
+ * adapter and a shared sign-out helper that clears local drafts and vault keys.
  */
 
+import { getVaultSession } from '@/lib/crypto/vault-session';
 import { DemoRepository } from '@/lib/data/demo-repo';
 import type { KithRepository } from '@/lib/data/repository';
 import { SupabaseRepository } from '@/lib/data/supabase-repo';
@@ -27,10 +28,11 @@ export function getRepository(): KithRepository {
 }
 
 /**
- * Signs out the active session and clears all local note drafts so unsaved
- * personal notes are never left behind on shared devices.
+ * Signs out the active session, wipes persisted/in-memory E2EE vault keys,
+ * and clears all local note drafts so personal data is never left behind.
  */
 export async function signOutAndClearLocalData(): Promise<void> {
   await getRepository().signOut();
+  await getVaultSession().resetOnSignOut();
   clearAllNoteDrafts();
 }

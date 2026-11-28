@@ -1,12 +1,15 @@
 /**
  * @fileoverview Stateful hook managing note-editor draft restoration, debounced
- * persistence, synchronous flush on dismissal, and discard/save cleanup.
+ * persistence (AES-256-GCM encrypted in live Supabase mode), synchronous flush
+ * on dismissal, and discard/save cleanup.
  */
 
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
 
+import { getVaultSession } from '@/lib/crypto/vault-session';
+import { getRepository } from '@/lib/data/get-repository';
 import { getTodayLocalIso } from '@/lib/dates';
 import {
   clearNoteDraft,
@@ -14,6 +17,7 @@ import {
   loadNoteDraft,
   saveNoteDraft,
 } from '@/lib/drafts';
+import { loadEncryptedNoteDraft, saveEncryptedNoteDraft } from '@/lib/encrypted-drafts';
 import { isEmptyNoteHtml, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Note } from '@/lib/types';
 
@@ -35,6 +39,19 @@ export interface UseNoteDraftResult {
   flushIfDirty: () => void;
   discardDraft: () => void;
   markSavedAndClear: () => void;
+}
+
+function getActiveEncryptionContext(): { userId: string; dek: CryptoKey } | null {
+  const vault = getVaultSession();
+  const snap = vault.getSnapshot();
+  if (snap.status !== 'unlocked' || snap.userId === null) {
+    return null;
+  }
+  const active = vault.getActiveDekIfUnlocked(snap.userId);
+  if (active === null) {
+    return null;
+  }
+  return { userId: snap.userId, dek: active.dek };
 }
 
 /** Normalizes sanitized note HTML for equivalence checks across TipTap serialization. */
@@ -73,27 +90,52 @@ export function persistOrClearDraft(
   saveNoteDraft(friendId, noteId, fields, storage);
 }
 
+function persistOrClearActiveDraft(
+  isPreviewMode: boolean,
+  friendId: string,
+  noteId: string | null,
+  fields: NoteDraftFields,
+  initialNote: Note | null,
+): void {
+  if (isPreviewMode) {
+    persistOrClearDraft(friendId, noteId, fields, initialNote);
+    return;
+  }
+  if (isEmptyNoteHtml(fields.contentHtml) || matchesInitialNote(fields, initialNote)) {
+    clearNoteDraft(friendId, noteId);
+    return;
+  }
+  const encryption = getActiveEncryptionContext();
+  if (encryption === null) {
+    return;
+  }
+  void saveEncryptedNoteDraft(friendId, noteId, fields, encryption.dek, encryption.userId);
+}
+
 /**
- * Manages localStorage draft recovery, debounced auto-save, and synchronous
- * flush-on-close for an active NoteEditorModal session.
+ * Manages localStorage draft recovery, debounced auto-save, and flush-on-close
+ * for an active NoteEditorModal session (encrypting drafts in live E2EE mode).
  */
 export function useNoteDraft(
   friendId: string,
   initialNote: Note | null,
 ): UseNoteDraftResult {
   const noteId = initialNote?.id ?? null;
+  const isPreviewMode = getRepository().isPreviewMode;
 
   const [initial] = useState<{ fields: NoteDraftFields; restored: boolean }>(() => {
-    const saved = loadNoteDraft(friendId, noteId);
-    if (saved !== null && !matchesInitialNote(saved, initialNote)) {
-      return {
-        fields: {
-          contentHtml: saved.contentHtml,
-          noteDate: saved.noteDate,
-          isMeetup: saved.isMeetup,
-        },
-        restored: true,
-      };
+    if (isPreviewMode) {
+      const saved = loadNoteDraft(friendId, noteId);
+      if (saved !== null && !matchesInitialNote(saved, initialNote)) {
+        return {
+          fields: {
+            contentHtml: saved.contentHtml,
+            noteDate: saved.noteDate,
+            isMeetup: saved.isMeetup,
+          },
+          restored: true,
+        };
+      }
     }
     return {
       fields: {
@@ -114,28 +156,58 @@ export function useNoteDraft(
   const skipFlushRef = useRef<boolean>(false);
 
   useEffect(() => {
+    if (isPreviewMode) {
+      return undefined;
+    }
+    const encryption = getActiveEncryptionContext();
+    if (encryption === null) {
+      return undefined;
+    }
+    const { dek, userId } = encryption;
+    let active = true;
+    async function restoreEncryptedDraft(): Promise<void> {
+      const saved = await loadEncryptedNoteDraft(friendId, noteId, dek, userId);
+      if (!active || isDirtyRef.current || saved === null || matchesInitialNote(saved, initialNote)) {
+        return;
+      }
+      const restoredFields: NoteDraftFields = {
+        contentHtml: saved.contentHtml,
+        noteDate: saved.noteDate,
+        isMeetup: saved.isMeetup,
+      };
+      latestRef.current = restoredFields;
+      setFields(restoredFields);
+      setDraftRestored(true);
+    }
+    void restoreEncryptedDraft();
+    return () => {
+      active = false;
+    };
+  }, [isPreviewMode, friendId, noteId, initialNote]);
+
+  useEffect(() => {
     if (!isDirty) {
       return undefined;
     }
     const timerId = window.setTimeout(() => {
       if (!skipFlushRef.current && isDirtyRef.current) {
-        persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+        persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
         isDirtyRef.current = false;
       }
     }, DRAFT_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timerId);
     };
-  }, [isDirty, friendId, noteId, fields, initialNote]);
+  }, [isPreviewMode, isDirty, friendId, noteId, fields, initialNote]);
 
   useEffect(() => {
     return () => {
       if (!skipFlushRef.current && isDirtyRef.current) {
-        persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+        persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
         isDirtyRef.current = false;
       }
     };
-  }, [friendId, noteId, initialNote]);
+  }, [isPreviewMode, friendId, noteId, initialNote]);
 
   function updateFields(patch: Partial<NoteDraftFields>): void {
     const next: NoteDraftFields = { ...latestRef.current, ...patch };
@@ -161,7 +233,7 @@ export function useNoteDraft(
 
   function flushIfDirty(): void {
     if (!skipFlushRef.current && isDirtyRef.current) {
-      persistOrClearDraft(friendId, noteId, latestRef.current, initialNote);
+      persistOrClearActiveDraft(isPreviewMode, friendId, noteId, latestRef.current, initialNote);
       isDirtyRef.current = false;
     }
   }
