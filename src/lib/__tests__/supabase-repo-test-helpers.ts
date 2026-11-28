@@ -1,17 +1,30 @@
 /**
- * @fileoverview Shared mock Supabase client harness and fixture builders for
- * SupabaseRepository Vitest test suites.
+ * @fileoverview Shared mock Supabase client harness and encrypted row fixture
+ * builders for SupabaseRepository and VaultSessionManager Vitest suites.
  */
 
 import { vi } from 'vitest';
 
-import type { FriendRow, NoteRow, RepoErrorLike } from '@/lib/data/repo-helpers';
+import { createInitialVault } from '@/lib/crypto/vault-crypto';
+import {
+  encryptFriendPayload,
+  encryptNotePayload,
+} from '@/lib/data/encrypted-payloads';
+import type {
+  EncryptedFriendPayload,
+  EncryptedFriendRow,
+  EncryptedNotePayload,
+  EncryptedNoteRow,
+} from '@/lib/data/encrypted-payloads';
+import type { RepoErrorLike } from '@/lib/data/repo-helpers';
 
 /** Supabase origin used by repository unit tests. */
 export const SUPABASE_TEST_ORIGIN = 'https://proj.supabase.co';
 
 /** Authenticated user ID used by repository unit tests. */
 export const SUPABASE_TEST_USER_ID = 'user-1';
+
+const FAST_TEST_ITERATIONS = 10_000;
 
 /** Queued outcome returned by the mock PostgREST query chain. */
 export interface QueryOutcome {
@@ -35,43 +48,86 @@ export interface MockSupabaseHarness {
   };
   storageApi: {
     upload: ReturnType<typeof vi.fn>;
-    createSignedUrl: ReturnType<typeof vi.fn>;
-    createSignedUrls: ReturnType<typeof vi.fn>;
+    download: ReturnType<typeof vi.fn>;
     remove: ReturnType<typeof vi.fn>;
+    storedObjects: Map<string, Blob>;
   };
   calls: MockTableCall[];
   queueOutcome: (outcome: QueryOutcome) => void;
   client: Record<string, unknown>;
 }
 
-/** Builds a valid Postgres `friends` row fixture with optional overrides. */
-export function createFriendRow(overrides: Partial<FriendRow> = {}): FriendRow {
+/** Creates a fast non-extractable test DEK for unit tests. */
+export async function createTestDek(
+  userId: string = SUPABASE_TEST_USER_ID,
+): Promise<CryptoKey> {
+  const { dek } = await createInitialVault(userId, 'unit-test-vault-passphrase', FAST_TEST_ITERATIONS);
+  return dek;
+}
+
+/** Builds an encrypted Postgres `friends` row fixture using `dek`. */
+export async function createEncryptedFriendRow(
+  dek: CryptoKey,
+  options: {
+    id?: string;
+    userId?: string;
+    createdAt?: string;
+    updatedAt?: string;
+    payload?: Partial<EncryptedFriendPayload>;
+  } = {},
+): Promise<EncryptedFriendRow> {
+  const id = options.id ?? 'friend-1';
+  const userId = options.userId ?? SUPABASE_TEST_USER_ID;
+  const fullPayload: EncryptedFriendPayload = {
+    firstName: 'Maya',
+    lastNameOrTag: 'Design studio',
+    pinnedContext: 'Loves matcha',
+    avatarPath: null,
+    avatarMimeType: null,
+    ...options.payload,
+  };
+  const encryptedPayload = await encryptFriendPayload(dek, userId, id, fullPayload);
   return {
-    id: 'friend-1',
-    user_id: SUPABASE_TEST_USER_ID,
-    first_name: 'Maya',
-    last_name_or_tag: 'Design studio',
-    avatar_url: 'user-1/existing.webp',
-    pinned_context: 'Loves matcha',
-    created_at: '2026-11-27T00:00:00.000Z',
-    updated_at: '2026-11-27T00:00:00.000Z',
-    ...overrides,
+    id,
+    user_id: userId,
+    encrypted_payload: encryptedPayload,
+    key_version: 1,
+    created_at: options.createdAt ?? '2026-11-27T00:00:00.000Z',
+    updated_at: options.updatedAt ?? '2026-11-27T00:00:00.000Z',
   };
 }
 
-/** Builds a valid Postgres `notes` row fixture with optional overrides. */
-export function createNoteRow(overrides: Partial<NoteRow> = {}): NoteRow {
+/** Builds an encrypted Postgres `notes` row fixture using `dek`. */
+export async function createEncryptedNoteRow(
+  dek: CryptoKey,
+  options: {
+    id?: string;
+    userId?: string;
+    friendId?: string;
+    createdAt?: string;
+    updatedAt?: string;
+    payload?: Partial<EncryptedNotePayload>;
+  } = {},
+): Promise<EncryptedNoteRow> {
+  const id = options.id ?? 'note-1';
+  const userId = options.userId ?? SUPABASE_TEST_USER_ID;
+  const friendId = options.friendId ?? 'friend-1';
+  const fullPayload: EncryptedNotePayload = {
+    contentHtml: '<p>Great coffee</p>',
+    contentText: 'Great coffee',
+    noteDate: '2026-11-27',
+    isMeetup: true,
+    ...options.payload,
+  };
+  const encryptedPayload = await encryptNotePayload(dek, userId, friendId, id, fullPayload);
   return {
-    id: 'note-1',
-    user_id: SUPABASE_TEST_USER_ID,
-    friend_id: 'friend-1',
-    content_html: '<p>Great coffee</p>',
-    content_text: 'Great coffee',
-    note_date: '2026-11-27',
-    is_meetup: true,
-    created_at: '2026-11-27T00:00:00.000Z',
-    updated_at: '2026-11-27T00:00:00.000Z',
-    ...overrides,
+    id,
+    user_id: userId,
+    friend_id: friendId,
+    encrypted_payload: encryptedPayload,
+    key_version: 1,
+    created_at: options.createdAt ?? '2026-11-27T00:00:00.000Z',
+    updated_at: options.updatedAt ?? '2026-11-27T00:00:00.000Z',
   };
 }
 
@@ -87,21 +143,26 @@ function createMockAuth(): MockSupabaseHarness['auth'] {
 }
 
 function createMockStorageApi(): MockSupabaseHarness['storageApi'] {
+  const storedObjects = new Map<string, Blob>();
   return {
-    upload: vi.fn().mockResolvedValue({ error: null }),
-    createSignedUrl: vi.fn(async (path: string) => ({
-      data: { signedUrl: `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/${path}?token=sig` },
-      error: null,
-    })),
-    createSignedUrls: vi.fn(async (paths: string[]) => ({
-      data: paths.map((path) => ({
-        error: null,
-        path,
-        signedUrl: `${SUPABASE_TEST_ORIGIN}/storage/v1/object/sign/avatars/${path}?token=batch`,
-      })),
-      error: null,
-    })),
-    remove: vi.fn().mockResolvedValue({ data: [], error: null }),
+    storedObjects,
+    upload: vi.fn(async (path: string, body: Blob) => {
+      storedObjects.set(path, body);
+      return { error: null };
+    }),
+    download: vi.fn(async (path: string) => {
+      const found = storedObjects.get(path);
+      if (found === undefined) {
+        return { data: null, error: { message: 'Object not found' } };
+      }
+      return { data: found, error: null };
+    }),
+    remove: vi.fn(async (paths: string[]) => {
+      for (const path of paths) {
+        storedObjects.delete(path);
+      }
+      return { data: [], error: null };
+    }),
   };
 }
 

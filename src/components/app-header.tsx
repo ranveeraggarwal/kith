@@ -1,11 +1,12 @@
 /**
  * @fileoverview Shared sticky top header with Kith wordmark, theme toggle,
- * sign-out button, and optional Local Preview Mode banner.
+ * optional live-vault security/lock buttons, sign-out button, and Local
+ * Preview Mode banner.
  */
 
 'use client';
 
-import { LogOut } from 'lucide-react';
+import { Lock, LogOut, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactElement } from 'react';
 
@@ -20,6 +21,8 @@ export interface AppHeaderProps {
   user: SessionUser | null;
   onSignOut: () => Promise<void> | void;
   isSigningOut?: boolean;
+  onLockVault?: () => Promise<void> | void;
+  onOpenVaultSecurity?: () => void;
 }
 
 /**
@@ -29,7 +32,11 @@ export function AppHeader({
   user,
   onSignOut,
   isSigningOut = false,
+  onLockVault,
+  onOpenVaultSecurity,
 }: AppHeaderProps): ReactElement {
+  const showVaultControls = user !== null && !user.isPreviewMode;
+
   return (
     <>
       <header className={styles.header}>
@@ -44,6 +51,34 @@ export function AppHeader({
               <span className={styles.userEmail} title={user.email}>
                 {user.email}
               </span>
+            ) : null}
+
+            {showVaultControls && onOpenVaultSecurity !== undefined ? (
+              <button
+                id="vault-security-button"
+                type="button"
+                className="icon-btn"
+                onClick={onOpenVaultSecurity}
+                aria-label="Vault security"
+                title="Vault security"
+              >
+                <ShieldCheck size={18} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {showVaultControls && onLockVault !== undefined ? (
+              <button
+                id="lock-vault-button"
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  void onLockVault();
+                }}
+                aria-label="Lock journal"
+                title="Lock journal"
+              >
+                <Lock size={18} strokeWidth={1.8} aria-hidden="true" />
+              </button>
             ) : null}
 
             <ThemeToggle />
