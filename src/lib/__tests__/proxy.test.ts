@@ -230,6 +230,7 @@ describe('proxy', () => {
       '/auth/callback',
       '/favicon.ico',
       '/icon.svg',
+      '/apple-icon.png',
       '/manifest.webmanifest',
     ];
     for (const pathname of excludedPaths) {

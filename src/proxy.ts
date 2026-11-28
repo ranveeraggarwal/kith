@@ -186,9 +186,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   return response;
 }
 
-/** Route matcher excluding Next.js internals, auth callback, icon, and web manifest. */
+/** Route matcher excluding Next.js internals, auth callback, icons, and web manifest. */
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|auth/callback|favicon\\.ico|icon\\.svg|manifest\\.webmanifest).*)',
+    '/((?!_next/static|_next/image|auth/callback|favicon\\.ico|icon\\.svg|apple-icon\\.png|manifest\\.webmanifest).*)',
   ],
 };
