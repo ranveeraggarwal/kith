@@ -1,7 +1,7 @@
 /**
- * @fileoverview Friend Detail screen displaying a friend's profile header,
- * inline-editable pinned context, chronological rich-text note timeline,
- * TipTap note modal, and client-side E2EE vault gating.
+ * @fileoverview Local-first Friend Detail screen displaying a friend's profile
+ * header, inline-editable pinned context, chronological rich-text note
+ * timeline, and TipTap note creation/editing modal.
  */
 
 'use client';
@@ -19,9 +19,6 @@ import { FriendNoteTimeline } from '@/components/friend-note-timeline';
 import { FriendProfileHeader } from '@/components/friend-profile-header';
 import { NoteEditorModal } from '@/components/note-editor-modal';
 import { PinnedContextCard } from '@/components/pinned-context-card';
-import { VaultSecurityModal } from '@/components/vault/vault-security-modal';
-import { VaultSetupScreen } from '@/components/vault/vault-setup-screen';
-import { VaultUnlockScreen } from '@/components/vault/vault-unlock-screen';
 import { getRepository } from '@/lib/data/get-repository';
 import { formatNoteDateDisplay } from '@/lib/dates';
 import { computeFriendStats, sortNotesChronologically } from '@/lib/friends-logic';
@@ -63,7 +60,7 @@ function getDeleteDialogCopy(
   };
 }
 
-/** Renders the authenticated Friend Detail page at `/friends/[id]`. */
+/** Renders the Friend Detail page at `/friends/[id]`. */
 export default function FriendDetailPage(): ReactElement {
   const params = useParams<{ id: string }>();
   const friendId = typeof params.id === 'string' ? params.id : '';
@@ -72,7 +69,6 @@ export default function FriendDetailPage(): ReactElement {
   const [noteOrder, setNoteOrder] = useState<NoteSortOrder>('desc');
   const [isEditFriendOpen, setIsEditFriendOpen] = useState<boolean>(false);
   const [isNoteModalOpen, setIsNoteModalOpen] = useState<boolean>(false);
-  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FriendDeleteTarget | null>(null);
 
@@ -105,41 +101,16 @@ export default function FriendDetailPage(): ReactElement {
     }
   }
 
-  async function handleLockVault(): Promise<void> {
-    setIsEditFriendOpen(false);
-    setIsNoteModalOpen(false);
-    setIsSecurityModalOpen(false);
-    setDeleteTarget(null);
-    await detail.handleLockVault();
-  }
-
-  if (detail.user !== null && detail.vaultGateState === 'needs-setup') {
+  if (detail.isLoading) {
     return (
-      <VaultSetupScreen
-        user={detail.user}
-        onSignOut={detail.handleSignOut}
-        isSigningOut={detail.isSigningOut}
-      />
-    );
-  }
-
-  if (detail.user !== null && detail.vaultGateState === 'locked') {
-    return (
-      <VaultUnlockScreen
-        user={detail.user}
-        onSignOut={detail.handleSignOut}
-        isSigningOut={detail.isSigningOut}
-      />
-    );
-  }
-
-  if (detail.isLoading || (detail.user === null && detail.loadError === null)) {
-    return (
-      <main className="journal-shell">
-        <div className="loading-shell" role="status" aria-live="polite">
-          Loading friend timeline…
-        </div>
-      </main>
+      <>
+        <AppHeader />
+        <main className="journal-shell">
+          <div className="loading-shell" role="status" aria-live="polite">
+            Loading friend timeline…
+          </div>
+        </main>
+      </>
     );
   }
 
@@ -148,15 +119,7 @@ export default function FriendDetailPage(): ReactElement {
 
   return (
     <>
-      {detail.user !== null ? (
-        <AppHeader
-          user={detail.user}
-          onSignOut={detail.handleSignOut}
-          isSigningOut={detail.isSigningOut}
-          onLockVault={handleLockVault}
-          onOpenVaultSecurity={() => setIsSecurityModalOpen(true)}
-        />
-      ) : null}
+      <AppHeader />
 
       <main className={`journal-shell ${styles.main}`}>
         {detail.loadError !== null || friend === null || stats === null ? (
@@ -191,12 +154,6 @@ export default function FriendDetailPage(): ReactElement {
               onEditFriend={() => setIsEditFriendOpen(true)}
               onDeleteFriend={() => handleRequestDelete({ kind: 'friend' })}
             />
-
-            {detail.actionError !== null ? (
-              <p className="field-error" role="alert">
-                {detail.actionError}
-              </p>
-            ) : null}
 
             <PinnedContextCard
               key={friend.id}
@@ -270,14 +227,6 @@ export default function FriendDetailPage(): ReactElement {
             {...deleteCopy}
           />
         </>
-      ) : null}
-
-      {detail.user !== null && !detail.user.isPreviewMode ? (
-        <VaultSecurityModal
-          isOpen={isSecurityModalOpen}
-          user={detail.user}
-          onClose={() => setIsSecurityModalOpen(false)}
-        />
       ) : null}
     </>
   );

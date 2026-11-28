@@ -15,7 +15,7 @@ function createExistingFriend(overrides: Partial<Friend> = {}): Friend {
     userId: 'user-1',
     firstName: 'Maya',
     lastNameOrTag: 'Design studio',
-    avatarUrl: 'https://proj.supabase.co/storage/v1/object/sign/avatars/user-1/maya.webp?token=old',
+    avatarUrl: 'blob:https://kith.example/avatar-old',
     pinnedContext: 'Loves matcha',
     createdAt: '2026-11-27T00:00:00.000Z',
     updatedAt: '2026-11-27T00:00:00.000Z',
@@ -45,19 +45,19 @@ describe('buildUpsertFriendInput', () => {
     });
     expect('avatarUrl' in withoutPhoto).toBe(true);
 
-    const newSignedUrl = 'https://proj.supabase.co/storage/v1/object/sign/avatars/user-1/new.webp?token=1';
+    const newAvatarUrl = 'blob:https://kith.example/avatar-new';
     const withPhoto = buildUpsertFriendInput(
       createDraft({
         stagedAvatar: { blob: new Blob(['img'], { type: 'image/webp' }), mimeType: 'image/webp' },
       }),
-      newSignedUrl,
+      newAvatarUrl,
       null,
     );
     expect(withPhoto).toEqual({
       firstName: 'Maya',
       lastNameOrTag: 'Design studio',
       pinnedContext: 'Loves matcha',
-      avatarUrl: newSignedUrl,
+      avatarUrl: newAvatarUrl,
     });
   });
 
@@ -108,7 +108,7 @@ describe('buildUpsertFriendInput', () => {
 
   it('sends the uploaded avatarUrl on edit when a new avatar is staged or retried after upload', () => {
     const existing = createExistingFriend({ avatarUrl: null });
-    const uploadedUrl = 'https://proj.supabase.co/storage/v1/object/sign/avatars/user-1/fresh.webp?token=2';
+    const uploadedUrl = 'blob:https://kith.example/avatar-fresh';
 
     const stagedPayload = buildUpsertFriendInput(
       createDraft({

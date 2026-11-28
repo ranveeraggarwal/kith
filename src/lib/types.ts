@@ -11,14 +11,7 @@ export type NoteSortOrder = 'desc' | 'asc';
 /** Theme preference persisted by the user. */
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-/** Authenticated user session summary. */
-export interface SessionUser {
-  id: string;
-  email: string;
-  isPreviewMode: boolean;
-}
-
-/** A friend profile owned by an authenticated user. */
+/** A friend profile stored in the user's Kith journal. */
 export interface Friend {
   id: string;
   userId: string;

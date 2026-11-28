@@ -1,38 +1,39 @@
 /**
- * @fileoverview Singleton factory returning the active `KithRepository`
- * adapter and a shared sign-out helper that clears local drafts and vault keys.
+ * @fileoverview Singleton factories exposing Kith's local-first IndexedDB
+ * repository and optional Google Drive sync manager.
  */
 
-import { getVaultSession } from '@/lib/crypto/vault-session';
-import { DemoRepository } from '@/lib/data/demo-repo';
+import { LocalJournalDb } from '@/lib/data/local-journal-db';
+import { LocalJournalRepository } from '@/lib/data/local-journal-repo';
 import type { KithRepository } from '@/lib/data/repository';
-import { SupabaseRepository } from '@/lib/data/supabase-repo';
-import { clearAllNoteDrafts } from '@/lib/drafts';
-import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { DriveSyncManager } from '@/lib/drive/drive-sync-manager';
 
+let cachedDb: LocalJournalDb | null = null;
+let cachedSyncManager: DriveSyncManager | null = null;
 let cachedRepository: KithRepository | null = null;
 
-/**
- * Returns the cached singleton `KithRepository` matching the current runtime
- * environment configuration.
- */
-export function getRepository(): KithRepository {
-  if (cachedRepository === null) {
-    if (isSupabaseConfigured()) {
-      cachedRepository = new SupabaseRepository();
-    } else {
-      cachedRepository = new DemoRepository();
-    }
+function getDb(): LocalJournalDb {
+  if (cachedDb === null) {
+    cachedDb = new LocalJournalDb();
   }
-  return cachedRepository;
+  return cachedDb;
 }
 
-/**
- * Signs out the active session, wipes persisted/in-memory E2EE vault keys,
- * and clears all local note drafts so personal data is never left behind.
- */
-export async function signOutAndClearLocalData(): Promise<void> {
-  await getRepository().signOut();
-  await getVaultSession().resetOnSignOut();
-  clearAllNoteDrafts();
+/** Returns the singleton Google Drive sync coordinator bound to Kith's local DB. */
+export function getDriveSyncManager(): DriveSyncManager {
+  if (cachedSyncManager === null) {
+    cachedSyncManager = new DriveSyncManager(getDb());
+  }
+  return cachedSyncManager;
+}
+
+/** Returns the cached singleton local-first `KithRepository`. */
+export function getRepository(): KithRepository {
+  if (cachedRepository === null) {
+    const syncManager = getDriveSyncManager();
+    cachedRepository = new LocalJournalRepository(getDb(), () => {
+      syncManager.scheduleSync();
+    });
+  }
+  return cachedRepository;
 }

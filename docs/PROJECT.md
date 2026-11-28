@@ -1,6 +1,6 @@
 # Kith — Product & Technical Specification
 
-**Kith** is a mobile-first personal relationship journal built with **Next.js (App Router + TypeScript)**, **Vanilla CSS**, **TipTap**, and **Supabase** (with an automatic **Local Preview Mode** fallback).
+**Kith** is a mobile-first, local-first personal relationship journal built with **Next.js (App Router + TypeScript)**, **Vanilla CSS**, **TipTap**, **IndexedDB**, and optional **Google Drive (`drive.file`)** multi-device sync.
 
 All code implementing this specification **must** follow [docs/AGENTS.md](./AGENTS.md) and the Google TypeScript and HTML/CSS Style Guides.
 
@@ -10,59 +10,36 @@ All code implementing this specification **must** follow [docs/AGENTS.md](./AGEN
 
 ### 1.1 Core User Flows
 
-1. **Authentication (`/login` & `/auth/callback`) & Client-Side E2EE Vault**:
-   - Users sign in via **Supabase Magic Email Link** (`supabase.auth.signInWithOtp`).
-   - Clicking the emailed link hits `/auth/callback`, exchanges the one-time PKCE `code` for an HTTP-only cookie session, and redirects to `/` (or a validated `?next=` path).
-   - Unauthenticated requests to `/` or `/friends/[id]` redirect to `/login`.
-   - **Client-Side E2EE Vault (Live Supabase Mode)**: After sign-in, authenticated routes (`/` and `/friends/[id]`) gate data loading behind a client-side `AES-256-GCM` envelope encryption vault (`public.user_vaults`):
-     - **First-time Setup**: User chooses a Vault Passphrase (`>= 10` chars) that wraps a random 256-bit DEK via `PBKDF2-SHA256` (`600,000` iterations) and saves a one-time 160-bit Crockford Base32 **Recovery Key** (copy or `.txt` download).
-     - **Multi-device Unlock & Recovery**: New devices fetch `user_vaults`, unwrap the same DEK using the Vault Passphrase (or reset the passphrase via Recovery Key), and optionally persist a non-extractable `CryptoKey` in IndexedDB (`Stay unlocked on this device`).
-     - **Lock & Vault Security**: Unlocked headers expose **Vault security** (Change Passphrase / Regenerate Recovery Key using targeted optimistic-concurrency updates) and **Lock journal** (cross-tab `BroadcastChannel` lock that wipes in-memory/IndexedDB keys and revokes avatar `blob:` URLs while preserving encrypted local drafts).
-     - **Threat Model**: Protects journal contents against DB leaks, backups, Storage leaks, and DB-only operators; does not defend against a malicious frontend deployer serving modified JS, and leaves structural metadata (email, row counts, timestamps, approximate ciphertext sizes, and avatar presence) visible in Supabase.
-   - **Local Preview Mode**: When `NEXT_PUBLIC_SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_ANON_KEY` is unset, submitting an email on `/login` displays the confirmation card along with an interactive **Open Simulated Magic Link** button (`id="demo-magic-link-button"`) that creates a local session in `localStorage` and navigates to `/` (auto-unlocked without the vault gate).
+1. **Local-First Launch & Optional Google Drive Sync (`/`)**:
+   - Opening `/` loads immediately into the user's local IndexedDB journal (`kith-local-journal-v1`) with zero sign-up wall and full offline support.
+   - Legacy `/login` links redirect safely to `/` (or their validated `?next=` path).
+   - **Optional Multi-Device Sync**: When `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `KITH_SESSION_SECRET` are configured, the top header displays **Connect Google Drive** (`id="connect-drive-button"`).
+   - Clicking **Connect Google Drive** starts OAuth 2.0 + PKCE (`/api/auth/google/start` → `/api/auth/google/callback`) requesting `openid email https://www.googleapis.com/auth/drive.file`, sealing the refresh session in an `AES-256-GCM` encrypted `HttpOnly` cookie (`kith_google_session`).
+   - Once connected, the browser syncs directly to a visible **`Kith Journal/`** folder in the user's Google Drive (`journal.json` + `avatars/*`) using short-lived access tokens minted by `/api/auth/google/token`. No user journal data is stored on Kith's server.
+   - Disconnecting (`POST /api/auth/google/disconnect`) revokes the refresh token best-effort and clears the session cookie while leaving the local IndexedDB journal intact.
 
 2. **Home Screen Friend Directory (`/`)**:
    - Displays a scannable list of friends. Each row shows:
-     - **Avatar** (`44px` circle): Uploaded friend photo or a deterministic warm-toned initials circle (using first + optional second initial).
+     - **Avatar** (`44px` circle): Uploaded friend photo (cached locally in IndexedDB and synced to `Kith Journal/avatars/`) or a deterministic warm-toned initials circle.
      - **Display Name**: **First Name** in primary ink, followed by an optional muted `· {lastNameOrTag}` disambiguator (for example, `Alex · Running club` or `Alex · Chen`) so friends sharing a first name stay distinct.
      - **Recency Badge**: `# days ago` since the most recent note where `isMeetup === true` (`Met today`, `1 day ago`, `14 days ago`, or `No meetups yet`).
      - **Note Count**: Subtle count label (`1 note`, `6 notes`).
    - **Sorting** (persisted in `localStorage` under `'kith:sort-mode'`):
-     - **Most Recent** (`'recent'`, default): Friends with meetups ordered by `lastMetDate` descending (most recently met at top), then friends with `lastMetDate === null` ordered by `createdAt` descending.
-     - **Longest Ago** (`'oldest'`): Friends with meetups ordered by `lastMetDate` ascending (longest time since last meetup at top—ideal for deciding who to reach out to), then friends with `lastMetDate === null`.
+     - **Most Recent** (`'recent'`, default): Friends with meetups ordered by `lastMetDate` descending, then friends with `lastMetDate === null` ordered by `createdAt` descending.
+     - **Longest Ago** (`'oldest'`): Friends with meetups ordered by `lastMetDate` ascending, then friends with `lastMetDate === null`.
      - **Most Notes** (`'notes'`): Ordered by `noteCount` descending, tie-broken by `lastMetDate` descending, then `firstName` ascending.
    - **Instant Search**:
-     - Real-time client-side filter matching `firstName`, `lastNameOrTag`, `pinnedContext`, and any note's plain text (`contentText`), case-insensitively.
-     - When a query matches inside a note's `contentText` (rather than the friend's name/tag), display a single-line muted snippet (`matchedSnippet`) beneath that friend's row.
+     - Real-time client-side filter matching `firstName`, `lastNameOrTag`, `pinnedContext`, and any note's plain text (`contentText`), case-insensitively, displaying a muted `matchedSnippet` when matching inside notes or pinned context.
    - **Add Friend Action**:
      - Clicking `+ Add Friend` (`id="add-friend-button"`) opens `FriendFormModal` with optional photo upload (client-side resized to `<= 256px`), required **First Name**, optional **Last Name or Context Tag**, and optional initial **Pinned Context**.
 
 3. **Friend Detail & Chronological Notes (`/friends/[id]`)**:
-   - **Profile Header**: Back link to `/` (`id="back-to-home-link"`), `64px` avatar, `<h1>` with `firstName` + optional muted tag, `# days ago` badge, **Edit Friend** (`id="edit-friend-button"`), and **Delete Friend** (`id="delete-friend-button"`, requiring explicit user confirmation before cascading delete).
-   - **Pinned Context Card** (`id="pinned-context-card"`):
-     - Sits above the note timeline for evergreen details (partner's name, workplace, kids, dietary restrictions, birthday, gift ideas).
-     - Clicking into it (or clicking **Edit context**) reveals a clean `<textarea>` with **Save** (`id="save-pinned-context-button"`) and **Cancel** buttons. If empty, renders a subtle single-line prompt (`+ Add quick context: partner, job, favorites…`).
-   - **Chronological Note Timeline**:
-     - Defaults to **Newest First** (`'desc'`: sorted by `noteDate DESC, createdAt DESC`), with a one-click toggle (`id="toggle-note-order-button"`) to switch to **Oldest First** (`'asc'`: `noteDate ASC, createdAt ASC`).
-     - Each note card displays the human-readable `noteDate` (for example, `Nov 27, 2026`), a subtle `Note only` pill when `isMeetup === false`, sanitized rich-text HTML (`<strong>`, `<em>`, `<u>`, `<ul>`, `<ol>`, `<li>`, `<p>`), and **Edit** / **Delete** controls.
-   - **Floating `+` Button (`id="add-note-fab"`)**:
-     - Anchored in the bottom-right thumb zone on mobile (and accessible at the top of the timeline on desktop) to open `NoteEditorModal`.
+   - **Profile Header**: Back link to `/` (`id="back-to-home-link"`), `64px` avatar, `<h1>` with `firstName` + optional muted tag, `# days ago` badge, **Edit Friend** (`id="edit-friend-button"`), and **Delete Friend** (`id="delete-friend-button"`, requiring explicit user confirmation before cascading delete + tombstone recording).
+   - **Pinned Context Card** (`id="pinned-context-card"`): Inline-editable `<textarea>` with **Save** (`id="save-pinned-context-button"`) and **Cancel**.
+   - **Chronological Note Timeline**: Defaults to **Newest First** (`'desc'`), with one-click toggle (`id="toggle-note-order-button"`) to **Oldest First** (`'asc'`), plus floating `+` button (`id="add-note-fab"`).
 
 4. **Rich-Text Note Editor & Draft Safety (`NoteEditorModal` + `RichTextEditor`)**:
-   - Powered by **TipTap** (`StarterKit` with headings/codeblocks disabled to keep notes clean + `Underline` + `Placeholder`).
-   - **Formatting Toolbar** with active toggle states:
-     - **Bold** (`id="toolbar-bold-button"`)
-     - **Italic** (`id="toolbar-italic-button"`)
-     - **Underline** (`id="toolbar-underline-button"`)
-     - **Bullet List** (`id="toolbar-bullet-list-button"`)
-     - **Numbered List** (`id="toolbar-ordered-list-button"`)
-   - **Meetup Controls**:
-     - **Date** input (`id="note-date-input"`, `<input type="date">`, defaulting to local today `YYYY-MM-DD`).
-     - **Counts as meetup** toggle (`id="note-is-meetup-toggle"`, defaulting to `true`).
-   - **Local Draft Auto-Save**:
-     - Debounces edits (`300ms`) into `localStorage` under `kith:draft:${friendId}:${noteId ?? 'new'}` (encrypted with the vault DEK in live Supabase mode).
-     - If a non-empty draft exists when opening the modal, restores it automatically and shows a subtle `Draft restored` status label with a **Discard draft** option.
-     - Clicking **Save** (`id="note-save-button"`) sanitizes the HTML, persists the note, clears the draft key, closes the modal, and immediately refreshes the timeline and `# days ago` metric.
+   - Powered by **TipTap** (`StarterKit` + `Underline` + `Placeholder`), with Bold, Italic, Underline, Bullet List, Numbered List toolbar buttons, editable `noteDate`, `isMeetup` toggle, and debounced (`300ms`) `localStorage` draft recovery.
 
 ---
 
@@ -72,15 +49,10 @@ Include these exact HTML `id` attributes so automated tests and QA scripts can l
 
 | Screen / Component | Element | Required `id` |
 | :--- | :--- | :--- |
-| `/login` | Email input | `login-email-input` |
-| `/login` | Send Magic Link submit button | `login-submit-button` |
-| `/login` (Preview Mode) | Simulated Magic Link sign-in button | `demo-magic-link-button` |
+| Header | Local-only badge (when Drive OAuth unset) | `drive-status-badge` |
+| Header | Connect Google Drive button (when Drive OAuth configured) | `connect-drive-button` |
+| Header | Drive sync menu button, Sync now, Disconnect | `drive-sync-button`, `sync-now-button`, `disconnect-drive-button` |
 | Header | Theme switcher button | `theme-toggle-button` |
-| Header (Live E2EE) | Vault security & Lock journal buttons | `vault-security-button`, `lock-vault-button` |
-| Header | Sign out button | `sign-out-button` |
-| `VaultSetupScreen` | Passphrase inputs, submit, recovery display & continue | `vault-setup-passphrase-input`, `vault-setup-confirm-input`, `vault-setup-submit-button`, `vault-recovery-key-display`, `vault-recovery-saved-checkbox`, `vault-setup-continue-button` |
-| `VaultUnlockScreen` | Passphrase input, unlock button, recovery toggle & submit | `vault-passphrase-input`, `vault-unlock-button`, `vault-switch-recovery-button`, `vault-recovery-key-input`, `vault-recover-submit-button` |
-| `VaultSecurityModal` | Tabs & submit buttons | `vault-tab-passphrase`, `vault-tab-recovery`, `vault-change-passphrase-submit`, `vault-regenerate-recovery-submit` |
 | `/` (Home) | Add Friend button | `add-friend-button` |
 | `/` (Home) | Search input | `friend-search-input` |
 | `/` (Home) | Sort buttons | `sort-recent-button`, `sort-oldest-button`, `sort-notes-button` |
@@ -98,182 +70,17 @@ Include these exact HTML `id` attributes so automated tests and QA scripts can l
 
 ---
 
-## 3. Supabase Database & Storage Schema
+## 3. Local IndexedDB & Google Drive Storage Format
 
-Write the following SQL verbatim to `supabase/migrations/0001_init.sql`:
+### 3.1 Local IndexedDB (`kith-local-journal-v1`)
+- Object stores: `friends` (`id`), `notes` (`id`), `tombstones` (`compoundKey = "${kind}:${id}"`), `avatars` (`key`), `meta` (`key = 'sync'`).
+- Automatically falls back to in-memory storage when `indexedDB` is unavailable (SSR, Vitest, or restricted private-browsing contexts).
 
-```sql
--- Kith initial schema: friends, notes, RLS policies, and avatars storage bucket.
-
-create extension if not exists pgcrypto;
-
--- Automatic updated_at timestamp trigger function.
-create or replace function public.set_updated_at()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-begin
-  new.updated_at = now();
-  return new;
-end;
-$$;
-
--- 1. Friends table
-create table if not exists public.friends (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  first_name text not null check (char_length(trim(first_name)) > 0),
-  last_name_or_tag text,
-  avatar_url text,
-  pinned_context text not null default '',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create index if not exists friends_user_id_idx on public.friends(user_id);
-
-drop trigger if exists friends_set_updated_at on public.friends;
-create trigger friends_set_updated_at
-before update on public.friends
-for each row execute function public.set_updated_at();
-
--- 2. Notes table
-create table if not exists public.notes (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  friend_id uuid not null references public.friends(id) on delete cascade,
-  content_html text not null,
-  content_text text not null,
-  note_date date not null default current_date,
-  is_meetup boolean not null default true,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create index if not exists notes_user_id_idx on public.notes(user_id);
-create index if not exists notes_friend_timeline_idx
-  on public.notes(friend_id, note_date desc, created_at desc);
-
-drop trigger if exists notes_set_updated_at on public.notes;
-create trigger notes_set_updated_at
-before update on public.notes
-for each row execute function public.set_updated_at();
-
--- 3. Row-Level Security (RLS)
-alter table public.friends enable row level security;
-alter table public.notes enable row level security;
-
-drop policy if exists "Users can view their own friends" on public.friends;
-create policy "Users can view their own friends"
-  on public.friends for select
-  using (auth.uid() = user_id);
-
-drop policy if exists "Users can insert their own friends" on public.friends;
-create policy "Users can insert their own friends"
-  on public.friends for insert
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can update their own friends" on public.friends;
-create policy "Users can update their own friends"
-  on public.friends for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can delete their own friends" on public.friends;
-create policy "Users can delete their own friends"
-  on public.friends for delete
-  using (auth.uid() = user_id);
-
-drop policy if exists "Users can view their own notes" on public.notes;
-create policy "Users can view their own notes"
-  on public.notes for select
-  using (auth.uid() = user_id);
-
-drop policy if exists "Users can insert notes for their own friends" on public.notes;
-create policy "Users can insert notes for their own friends"
-  on public.notes for insert
-  with check (
-    auth.uid() = user_id
-    and exists (
-      select 1 from public.friends f
-      where f.id = friend_id and f.user_id = auth.uid()
-    )
-  );
-
-drop policy if exists "Users can update their own notes" on public.notes;
-create policy "Users can update their own notes"
-  on public.notes for update
-  using (auth.uid() = user_id)
-  with check (
-    auth.uid() = user_id
-    and exists (
-      select 1 from public.friends f
-      where f.id = friend_id and f.user_id = auth.uid()
-    )
-  );
-
-drop policy if exists "Users can delete their own notes" on public.notes;
-create policy "Users can delete their own notes"
-  on public.notes for delete
-  using (auth.uid() = user_id);
-
--- 4. Storage bucket for friend avatars (user-scoped folders: {user_id}/{filename})
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (
-  'avatars',
-  'avatars',
-  false,
-  2097152,
-  array['image/webp', 'image/jpeg', 'image/png']
-)
-on conflict (id) do update set
-  public = excluded.public,
-  file_size_limit = excluded.file_size_limit,
-  allowed_mime_types = excluded.allowed_mime_types;
-
-drop policy if exists "Avatar images are publicly readable" on storage.objects;
-drop policy if exists "Users can list avatars in their own folder" on storage.objects;
-create policy "Users can list avatars in their own folder"
-  on storage.objects for select
-  using (
-    bucket_id = 'avatars'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );
-
-drop policy if exists "Users can upload avatars in their own folder" on storage.objects;
-create policy "Users can upload avatars in their own folder"
-  on storage.objects for insert
-  with check (
-    bucket_id = 'avatars'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );
-
-drop policy if exists "Users can update avatars in their own folder" on storage.objects;
-create policy "Users can update avatars in their own folder"
-  on storage.objects for update
-  using (
-    bucket_id = 'avatars'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  )
-  with check (
-    bucket_id = 'avatars'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );
-
-drop policy if exists "Users can delete avatars in their own folder" on storage.objects;
-create policy "Users can delete avatars in their own folder"
-  on storage.objects for delete
-  using (
-    bucket_id = 'avatars'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );
-```
-
-Follow-up migrations in `supabase/migrations/` (run in order after `0001_init.sql`):
-- **`0002_private_avatars.sql`**: Ensures `storage.buckets.public = false` for the `avatars` bucket and establishes the owner-scoped `SELECT` policy (`"Users can read avatars in their own folder"`) required to mint short-lived signed URLs for friend photos.
-- **`0003_length_limits.sql`**: Adds idempotent upper-length `CHECK` constraints mirrored in `src/lib/validation.ts` (`friends.first_name <= 100`, `friends.last_name_or_tag <= 100`, `friends.pinned_context <= 5000`, `notes.content_html <= 100000`, `notes.content_text <= 100000`).
-- **`0004_e2ee_vault.sql`** *(clean-slate E2EE migration)*: Creates `public.user_vaults` (RLS `auth.uid() = user_id`), truncates pre-existing plaintext rows when the legacy `friends.first_name` column still exists, replaces plaintext columns on `public.friends` and `public.notes` with opaque `encrypted_payload` + `key_version` columns, and restricts the private `avatars` bucket to `application/octet-stream` encrypted blobs. On existing deployments with prior data, back up/export first and empty pre-existing plaintext files in **Supabase Dashboard → Storage → `avatars` → Empty bucket**.
+### 3.2 Google Drive Folder Layout (`drive.file` scope)
+- Root folder: **`Kith Journal/`** (tagged with `appProperties.kithRole = 'root'` so renaming the folder in Drive never breaks sync).
+  - **`journal.json`** (`appProperties.kithRole = 'journal'`): `{ schemaVersion: 1, friends: StoredFriend[], notes: Note[], tombstones: DeletedTombstone[] }`.
+  - **`avatars/`** (`appProperties.kithRole = 'avatars'`): resized `<= 256px` WebP/JPEG/PNG friend avatar files referenced by `avatarDriveFileId`.
+- Multi-device sync (`src/lib/drive/journal-merge.ts`) deterministically merges local and remote snapshots by per-record `updatedAt`, propagates deletes via 90-day tombstones (cascading deleted friends to their notes), and cleans up orphaned remote avatar files best-effort.
 
 ---
 

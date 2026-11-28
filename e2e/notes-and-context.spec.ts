@@ -6,14 +6,14 @@
 
 import { expect } from '@playwright/test';
 
-import { getLocalDaysAgoIso, signInDemoUser } from './helpers';
+import { getLocalDaysAgoIso, seedLocalJournal } from './helpers';
 import { test } from './runtime-sentinel';
 
 test.describe('Pinned context, rich-text notes, and recency invariance', () => {
   test('edits, clamps length, cancels, saves, and persists pinned context', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await page.goto('/friends/demo-friend-maya');
 
     const pinnedCard = page.locator('#pinned-context-card');
@@ -43,7 +43,7 @@ test.describe('Pinned context, rich-text notes, and recency invariance', () => {
   });
 
   test('creates, formats, reorders, edits, and deletes rich-text notes', async ({ page }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await page.goto('/friends/demo-friend-devon');
 
     const firstDateBefore = await page.locator('article time').first().getAttribute('datetime');
@@ -112,7 +112,7 @@ test.describe('Pinned context, rich-text notes, and recency invariance', () => {
   test('preserves 23 days ago recency on Priya · College when adding non-meetup notes', async ({
     page,
   }) => {
-    await signInDemoUser(page);
+    await seedLocalJournal(page);
     await page.goto('/friends/demo-friend-priya-college');
 
     await expect(page.getByText('23 days ago')).toBeVisible();

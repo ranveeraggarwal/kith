@@ -1,7 +1,6 @@
 /**
- * @fileoverview Data-loading and mutation hook for the Friend Detail screen,
- * coordinating E2EE vault gating, friend/note fetching, lock/sign-out cleanup,
- * and delete operations.
+ * @fileoverview Local-first data-loading and mutation hook for the Friend
+ * Detail screen, refreshing automatically when Google Drive sync merges remote edits.
  */
 
 'use client';
@@ -10,32 +9,23 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import type { NoteEditorSubmitPayload } from '@/components/note-editor-modal';
-import type { VaultGateState } from '@/components/vault/use-vault-gate';
-import { useVaultGate } from '@/components/vault/use-vault-gate';
-import { getRepository, signOutAndClearLocalData } from '@/lib/data/get-repository';
+import { getDriveSyncManager, getRepository } from '@/lib/data/get-repository';
 import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
-import { buildLoginPathWithNext } from '@/lib/supabase/redirect';
-import type { Friend, Note, SessionUser, UpsertFriendInput } from '@/lib/types';
+import type { Friend, Note, UpsertFriendInput } from '@/lib/types';
 
 /** Target entity currently pending confirmation in the delete dialog. */
 export type FriendDeleteTarget = { kind: 'friend' } | { kind: 'note'; note: Note };
 
 /** Return contract for the useFriendDetail hook. */
 export interface UseFriendDetailResult {
-  user: SessionUser | null;
-  vaultGateState: VaultGateState;
   friend: Friend | null;
   notes: Note[];
   isLoading: boolean;
   loadError: string | null;
-  actionError: string | null;
   deleteError: string | null;
-  isSigningOut: boolean;
   isDeleting: boolean;
   retryLoad: () => void;
   clearDeleteError: () => void;
-  handleSignOut: () => Promise<void>;
-  handleLockVault: () => Promise<void>;
   updateCurrentFriend: (patch: Partial<UpsertFriendInput>) => Promise<void>;
   saveNote: (editingNote: Note | null, payload: NoteEditorSubmitPayload) => Promise<void>;
   confirmDelete: (target: FriendDeleteTarget) => Promise<boolean>;
@@ -46,66 +36,28 @@ function toErrorMessage(error: unknown, fallback: string): string {
 }
 
 /**
- * Loads the authenticated session, E2EE vault state, friend profile, and
- * timeline notes for `friendId` with mutation and cleanup handlers.
+ * Loads the friend profile and timeline notes for `friendId` from local
+ * IndexedDB and refreshes automatically on remote Google Drive updates.
  */
 export function useFriendDetail(friendId: string): UseFriendDetailResult {
   const router = useRouter();
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [sessionError, setSessionError] = useState<string | null>(null);
   const [friend, setFriend] = useState<Friend | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
-  const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
-  const vaultGate = useVaultGate(user);
-
   useEffect(() => {
-    let isCancelled = false;
-    async function loadSession(): Promise<void> {
-      setSessionError(null);
-      try {
-        const currentUser = await getRepository().getCurrentUser();
-        if (isCancelled) {
-          return;
-        }
-        if (currentUser === null) {
-          const requestedPath = `${window.location.pathname}${window.location.search}`;
-          router.replace(buildLoginPathWithNext(requestedPath, window.location.origin));
-          return;
-        }
-        setUser(currentUser);
-      } catch (error: unknown) {
-        if (!isCancelled) {
-          setSessionError(toErrorMessage(error, 'Could not verify your session.'));
-        }
-      }
-    }
-    void loadSession();
-    return () => {
-      isCancelled = true;
-    };
-  }, [router, loadAttempt]);
-
-  useEffect(() => {
-    if (user === null || vaultGate.gateState !== 'unlocked') {
-      return undefined;
-    }
     let isCancelled = false;
     async function loadDetail(): Promise<void> {
-      setIsLoadingData(true);
-      setFriend(null);
-      setNotes([]);
       setLoadError(null);
-      setActionError(null);
       setDeleteError(null);
       try {
         if (friendId.length === 0) {
+          setFriend(null);
+          setNotes([]);
           return;
         }
         const repo = getRepository();
@@ -123,7 +75,7 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
         }
       } finally {
         if (!isCancelled) {
-          setIsLoadingData(false);
+          setIsLoading(false);
         }
       }
     }
@@ -131,25 +83,13 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     return () => {
       isCancelled = true;
     };
-  }, [friendId, user, vaultGate.gateState, loadAttempt]);
+  }, [friendId, loadAttempt]);
 
-  async function handleSignOut(): Promise<void> {
-    setIsSigningOut(true);
-    setActionError(null);
-    try {
-      await signOutAndClearLocalData();
-      router.replace('/login');
-    } catch (error: unknown) {
-      setActionError(toErrorMessage(error, 'Could not sign out. Please retry.'));
-      setIsSigningOut(false);
-    }
-  }
-
-  async function handleLockVault(): Promise<void> {
-    setFriend(null);
-    setNotes([]);
-    await vaultGate.lockVault();
-  }
+  useEffect(() => {
+    return getDriveSyncManager().onRemoteDataUpdated(() => {
+      setLoadAttempt((attempt) => attempt + 1);
+    });
+  }, []);
 
   async function updateCurrentFriend(patch: Partial<UpsertFriendInput>): Promise<void> {
     if (friend !== null) {
@@ -204,31 +144,18 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     }
   }
 
-  const effectiveError = sessionError ?? vaultGate.vaultError ?? loadError;
-  const isLoading =
-    effectiveError === null &&
-    (user === null || vaultGate.gateState === 'checking' || (vaultGate.gateState === 'unlocked' && isLoadingData));
-
   return {
-    user,
-    vaultGateState: vaultGate.gateState,
     friend,
     notes,
     isLoading,
-    loadError: effectiveError,
-    actionError,
+    loadError,
     deleteError,
-    isSigningOut,
     isDeleting,
     retryLoad: () => {
-      if (vaultGate.gateState === 'error') {
-        vaultGate.retryVaultCheck();
-      }
+      setIsLoading(true);
       setLoadAttempt((attempt) => attempt + 1);
     },
     clearDeleteError: () => setDeleteError(null),
-    handleSignOut,
-    handleLockVault,
     updateCurrentFriend,
     saveNote,
     confirmDelete,
