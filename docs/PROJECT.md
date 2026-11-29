@@ -279,22 +279,35 @@ Define these exact tokens in `src/app/globals.css` under `:root` (Warm Paper Lig
 ```css
 :root {
   color-scheme: light;
-  --bg-canvas: hsl(38, 38%, 96%);        /* #FAF7F2 warm cream paper */
-  --bg-surface: hsl(40, 50%, 99%);       /* #FFFDF9 elevated note card */
-  --bg-subtle: hsl(36, 28%, 92%);        /* #F1ECE3 muted pill / hover */
-  --ink-primary: hsl(28, 14%, 11%);      /* #201C18 deep charcoal ink */
-  --ink-secondary: hsl(30, 9%, 36%);     /* #645C54 warm secondary text (WCAG AA) */
-  --ink-muted: hsl(31, 9%, 41%);         /* #72695F timestamps & placeholders (WCAG AA) */
-  --border-subtle: hsl(35, 22%, 86%);    /* #E4DDD1 hairline divider */
-  --border-strong: hsl(33, 18%, 74%);    /* #C8BEB0 active input border */
-  --accent-primary: hsl(14, 57%, 45%);   /* #B44C31 warm terracotta */
-  --accent-primary-hover: hsl(14, 60%, 38%);
-  --accent-on-primary: hsl(40, 50%, 99%);
-  --accent-sage-bg: hsl(138, 24%, 90%);  /* "Met today" / recent badge surface */
-  --accent-sage-ink: hsl(140, 30%, 26%);
-  --danger-ink: hsl(4, 62%, 44%);
-  --shadow-card: 0 1px 2px rgba(32, 28, 24, 0.04), 0 6px 20px rgba(32, 28, 24, 0.04);
-  --shadow-modal: 0 16px 48px rgba(32, 28, 24, 0.16);
+
+  /* Core 5-color palette */
+  --eggshell: #f4f1de;                   /* hsl(52, 50%, 91%) */
+  --burnt-peach: #e07a5f;                /* hsl(13, 68%, 63%) */
+  --twilight-indigo: #3d405b;            /* hsl(234, 20%, 30%) */
+  --muted-teal: #81b29a;                 /* hsl(151, 24%, 60%) */
+  --apricot-cream: #f2cc8f;              /* hsl(37, 79%, 75%) */
+
+  /* Semantic tokens — Warm Eggshell Light */
+  --bg-canvas: var(--eggshell);          /* #F4F1DE warm eggshell paper */
+  --bg-surface: hsl(51, 55%, 97%);       /* #FBF9F1 lifted note card */
+  --bg-subtle: hsl(50, 38%, 85%);        /* #E8E3CA recessed pill / hover */
+  --ink-primary: var(--twilight-indigo); /* #3D405B twilight indigo ink */
+  --ink-secondary: hsl(234, 17%, 40%);   /* #555877 secondary text (WCAG AA) */
+  --ink-muted: hsl(234, 15%, 45%);       /* #626584 timestamps & placeholders (WCAG AA) */
+  --border-subtle: hsl(49, 30%, 80%);    /* #DDD7BC hairline divider */
+  --border-strong: hsl(48, 24%, 68%);    /* #C1B999 active input border */
+  --accent-primary: var(--burnt-peach);  /* #E07A5F burnt peach */
+  --accent-primary-hover: hsl(13, 62%, 58%);
+  --accent-on-primary: hsl(234, 23%, 15%); /* #1D1F2E deep indigo on peach (WCAG AA) */
+  --accent-ink: hsl(13, 56%, 46%);       /* #B84D31 deepened peach for icons/text on light */
+  --accent-sage-bg: hsl(151, 29%, 89%);  /* Muted teal tint for "Met today" / synced badge */
+  --accent-sage-ink: hsl(151, 35%, 22%); /* Deep teal ink (WCAG AAA) */
+  --accent-warm-bg: color-mix(in srgb, var(--apricot-cream) 28%, var(--bg-surface));
+  --accent-warm-border: color-mix(in srgb, var(--apricot-cream) 72%, var(--border-subtle));
+  --danger-ink: hsl(0, 51%, 46%);
+  --danger-bg: hsl(8, 68%, 93%);
+  --shadow-card: 0 1px 2px rgba(61, 64, 91, 0.05), 0 6px 20px rgba(61, 64, 91, 0.05);
+  --shadow-modal: 0 16px 48px rgba(61, 64, 91, 0.18);
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
@@ -303,22 +316,28 @@ Define these exact tokens in `src/app/globals.css` under `:root` (Warm Paper Lig
 
 [data-theme='dark'] {
   color-scheme: dark;
-  --bg-canvas: hsl(28, 12%, 8%);         /* #171412 evening ink */
-  --bg-surface: hsl(28, 11%, 12%);       /* #221E1B elevated card */
-  --bg-subtle: hsl(28, 10%, 17%);        /* #302B27 muted pill / hover */
-  --ink-primary: hsl(36, 25%, 93%);      /* #F2EEE9 warm parchment text */
-  --ink-secondary: hsl(34, 10%, 68%);    /* #B6AEA5 secondary text (WCAG AA) */
-  --ink-muted: hsl(33, 9%, 58%);         /* #9E958A muted text & placeholders (WCAG AA) */
-  --border-subtle: hsl(28, 10%, 20%);
-  --border-strong: hsl(28, 12%, 32%);
-  --accent-primary: hsl(16, 62%, 58%);   /* #DA7656 warm ember */
-  --accent-primary-hover: hsl(16, 65%, 64%);
-  --accent-on-primary: hsl(28, 14%, 10%);
-  --accent-sage-bg: hsl(140, 20%, 18%);
-  --accent-sage-ink: hsl(138, 35%, 74%);
-  --danger-ink: hsl(4, 72%, 66%);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.24);
-  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.55);
+
+  /* Semantic tokens — Twilight Indigo Dark */
+  --bg-canvas: hsl(233, 23%, 15%);       /* #1D1F2E deep twilight indigo */
+  --bg-surface: hsl(232, 22%, 20%);      /* #272A3D elevated indigo card */
+  --bg-subtle: hsl(233, 20%, 25%);       /* #33364D muted pill / hover */
+  --ink-primary: var(--eggshell);        /* #F4F1DE warm eggshell text */
+  --ink-secondary: hsl(51, 14%, 74%);    /* #C5C2B4 secondary text (WCAG AA) */
+  --ink-muted: hsl(50, 7%, 62%);         /* #A3A198 muted text & placeholders (WCAG AA) */
+  --border-subtle: hsl(233, 18%, 29%);
+  --border-strong: hsl(233, 18%, 40%);
+  --accent-primary: var(--burnt-peach);  /* #E07A5F burnt peach */
+  --accent-primary-hover: hsl(13, 72%, 69%);
+  --accent-on-primary: hsl(233, 23%, 15%);
+  --accent-ink: var(--burnt-peach);
+  --accent-sage-bg: hsl(151, 22%, 19%);  /* Deep teal surface */
+  --accent-sage-ink: var(--muted-teal);  /* #81B29A muted teal ink (WCAG AA) */
+  --accent-warm-bg: color-mix(in srgb, var(--apricot-cream) 10%, var(--bg-surface));
+  --accent-warm-border: color-mix(in srgb, var(--apricot-cream) 30%, var(--border-subtle));
+  --danger-ink: hsl(5, 81%, 73%);
+  --danger-bg: hsl(345, 24%, 19%);
+  --shadow-card: 0 1px 2px rgba(10, 12, 22, 0.35), 0 8px 24px rgba(10, 12, 22, 0.28);
+  --shadow-modal: 0 20px 56px rgba(10, 12, 22, 0.6);
 }
 ```
 

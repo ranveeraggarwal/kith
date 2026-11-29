@@ -65,7 +65,7 @@
 
 .shareIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--accent-ink);
 }
 
 .actions {

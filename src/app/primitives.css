@@ -165,7 +165,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background-color: rgba(20, 16, 13, 0.48);
+  background-color: rgba(29, 31, 46, 0.52);
   backdrop-filter: blur(2px);
   padding: 0;
 }
