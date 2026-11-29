@@ -281,33 +281,33 @@ Define these exact tokens in `src/app/globals.css` under `:root` (Warm Paper Lig
   color-scheme: light;
 
   /* Core 5-color palette */
-  --eggshell: #f4f1de;                   /* hsl(52, 50%, 91%) */
-  --burnt-peach: #e07a5f;                /* hsl(13, 68%, 63%) */
-  --twilight-indigo: #3d405b;            /* hsl(234, 20%, 30%) */
-  --muted-teal: #81b29a;                 /* hsl(151, 24%, 60%) */
-  --apricot-cream: #f2cc8f;              /* hsl(37, 79%, 75%) */
+  --muted-teal: #79b791;                 /* hsl(143, 30%, 60%) */
+  --celadon: #abd1b5;                    /* hsl(136, 29%, 75%) */
+  --mint-cream: #edf4ed;                 /* hsl(120, 24%, 94%) */
+  --espresso: #51291e;                   /* hsl(13, 46%, 22%) */
+  --rich-mahogany: #301014;              /* hsl(353, 50%, 13%) */
 
-  /* Semantic tokens — Warm Eggshell Light */
-  --bg-canvas: var(--eggshell);          /* #F4F1DE warm eggshell paper */
-  --bg-surface: hsl(51, 55%, 97%);       /* #FBF9F1 lifted note card */
-  --bg-subtle: hsl(50, 38%, 85%);        /* #E8E3CA recessed pill / hover */
-  --ink-primary: var(--twilight-indigo); /* #3D405B twilight indigo ink */
-  --ink-secondary: hsl(234, 17%, 40%);   /* #555877 secondary text (WCAG AA) */
-  --ink-muted: hsl(234, 15%, 45%);       /* #626584 timestamps & placeholders (WCAG AA) */
-  --border-subtle: hsl(49, 30%, 80%);    /* #DDD7BC hairline divider */
-  --border-strong: hsl(48, 24%, 68%);    /* #C1B999 active input border */
-  --accent-primary: var(--burnt-peach);  /* #E07A5F burnt peach */
-  --accent-primary-hover: hsl(13, 62%, 58%);
-  --accent-on-primary: hsl(234, 23%, 15%); /* #1D1F2E deep indigo on peach (WCAG AA) */
-  --accent-ink: hsl(13, 56%, 46%);       /* #B84D31 deepened peach for icons/text on light */
-  --accent-sage-bg: hsl(151, 29%, 89%);  /* Muted teal tint for "Met today" / synced badge */
-  --accent-sage-ink: hsl(151, 35%, 22%); /* Deep teal ink (WCAG AAA) */
-  --accent-warm-bg: color-mix(in srgb, var(--apricot-cream) 28%, var(--bg-surface));
-  --accent-warm-border: color-mix(in srgb, var(--apricot-cream) 72%, var(--border-subtle));
-  --danger-ink: hsl(0, 51%, 46%);
-  --danger-bg: hsl(8, 68%, 93%);
-  --shadow-card: 0 1px 2px rgba(61, 64, 91, 0.05), 0 6px 20px rgba(61, 64, 91, 0.05);
-  --shadow-modal: 0 16px 48px rgba(61, 64, 91, 0.18);
+  /* Semantic tokens — Mint Cream & Espresso Light */
+  --bg-canvas: var(--mint-cream);        /* #EDF4ED soft mint-cream paper */
+  --bg-surface: hsl(120, 33%, 98%);      /* #F7FBF7 lifted note card */
+  --bg-subtle: hsl(134, 21%, 89%);       /* #DCE9DF recessed pill / hover */
+  --ink-primary: var(--rich-mahogany);   /* #301014 rich mahogany ink (WCAG AAA) */
+  --ink-secondary: hsl(9, 24%, 29%);     /* #5B3D38 warm secondary text (WCAG AAA) */
+  --ink-muted: hsl(9, 18%, 37%);         /* #6E524D timestamps & placeholders (WCAG AA) */
+  --border-subtle: color-mix(in srgb, var(--celadon) 55%, var(--bg-surface));
+  --border-strong: var(--celadon);       /* #ABD1B5 active input border */
+  --accent-primary: var(--espresso);     /* #51291E deep espresso */
+  --accent-primary-hover: hsl(12, 48%, 16%);
+  --accent-on-primary: hsl(120, 33%, 98%); /* #F7FBF7 crisp mint on espresso (WCAG AAA) */
+  --accent-ink: var(--espresso);         /* #51291E icons/active toolbar on light (WCAG AAA) */
+  --accent-sage-bg: hsl(131, 35%, 88%);  /* Soft celadon tint for "Met today" / synced badge */
+  --accent-sage-ink: hsl(144, 40%, 21%); /* Deep botanical ink (WCAG AAA) */
+  --accent-warm-bg: color-mix(in srgb, var(--celadon) 30%, var(--bg-surface));
+  --accent-warm-border: color-mix(in srgb, var(--muted-teal) 55%, var(--celadon));
+  --danger-ink: hsl(355, 61%, 40%);
+  --danger-bg: hsl(355, 62%, 93%);
+  --shadow-card: 0 1px 2px rgba(48, 16, 20, 0.05), 0 6px 20px rgba(48, 16, 20, 0.05);
+  --shadow-modal: 0 16px 48px rgba(48, 16, 20, 0.18);
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
@@ -317,27 +317,27 @@ Define these exact tokens in `src/app/globals.css` under `:root` (Warm Paper Lig
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Semantic tokens — Twilight Indigo Dark */
-  --bg-canvas: hsl(233, 23%, 15%);       /* #1D1F2E deep twilight indigo */
-  --bg-surface: hsl(232, 22%, 20%);      /* #272A3D elevated indigo card */
-  --bg-subtle: hsl(233, 20%, 25%);       /* #33364D muted pill / hover */
-  --ink-primary: var(--eggshell);        /* #F4F1DE warm eggshell text */
-  --ink-secondary: hsl(51, 14%, 74%);    /* #C5C2B4 secondary text (WCAG AA) */
-  --ink-muted: hsl(50, 7%, 62%);         /* #A3A198 muted text & placeholders (WCAG AA) */
-  --border-subtle: hsl(233, 18%, 29%);
-  --border-strong: hsl(233, 18%, 40%);
-  --accent-primary: var(--burnt-peach);  /* #E07A5F burnt peach */
-  --accent-primary-hover: hsl(13, 72%, 69%);
-  --accent-on-primary: hsl(233, 23%, 15%);
-  --accent-ink: var(--burnt-peach);
-  --accent-sage-bg: hsl(151, 22%, 19%);  /* Deep teal surface */
-  --accent-sage-ink: var(--muted-teal);  /* #81B29A muted teal ink (WCAG AA) */
-  --accent-warm-bg: color-mix(in srgb, var(--apricot-cream) 10%, var(--bg-surface));
-  --accent-warm-border: color-mix(in srgb, var(--apricot-cream) 30%, var(--border-subtle));
-  --danger-ink: hsl(5, 81%, 73%);
-  --danger-bg: hsl(345, 24%, 19%);
-  --shadow-card: 0 1px 2px rgba(10, 12, 22, 0.35), 0 8px 24px rgba(10, 12, 22, 0.28);
-  --shadow-modal: 0 20px 56px rgba(10, 12, 22, 0.6);
+  /* Semantic tokens — Rich Mahogany & Muted Teal Dark */
+  --bg-canvas: hsl(347, 35%, 8%);        /* #1B0D10 deepened rich mahogany */
+  --bg-surface: hsl(351, 32%, 12%);      /* #291518 elevated mahogany card */
+  --bg-subtle: hsl(355, 30%, 17%);       /* #381E20 muted pill / hover */
+  --ink-primary: var(--mint-cream);      /* #EDF4ED crisp mint-cream text */
+  --ink-secondary: hsl(133, 18%, 80%);   /* #C2D4C6 softened celadon (WCAG AAA) */
+  --ink-muted: hsl(135, 11%, 65%);       /* #9CB0A1 muted celadon (WCAG AAA) */
+  --border-subtle: hsl(356, 22%, 23%);
+  --border-strong: hsl(13, 28%, 34%);
+  --accent-primary: var(--muted-teal);   /* #79B791 muted teal */
+  --accent-primary-hover: hsl(143, 34%, 67%);
+  --accent-on-primary: hsl(350, 35%, 7%); /* #170B0D deep mahogany on teal (WCAG AAA) */
+  --accent-ink: var(--muted-teal);
+  --accent-sage-bg: hsl(145, 27%, 16%);  /* Deep botanical surface */
+  --accent-sage-ink: var(--celadon);     /* #ABD1B5 celadon ink (WCAG AAA) */
+  --accent-warm-bg: color-mix(in srgb, var(--muted-teal) 12%, var(--bg-surface));
+  --accent-warm-border: color-mix(in srgb, var(--muted-teal) 32%, var(--border-subtle));
+  --danger-ink: hsl(355, 79%, 75%);
+  --danger-bg: hsl(353, 43%, 18%);
+  --shadow-card: 0 1px 2px rgba(12, 4, 6, 0.42), 0 8px 24px rgba(12, 4, 6, 0.34);
+  --shadow-modal: 0 20px 56px rgba(12, 4, 6, 0.65);
 }
 ```
 

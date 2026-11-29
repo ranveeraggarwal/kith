@@ -10,7 +10,7 @@ export const MAX_AVATAR_SIZE_PX = 256;
 export const MAX_AVATAR_INPUT_BYTES = 10 * 1024 * 1024;
 
 const AVATAR_ENCODE_QUALITY = 0.85;
-const JPEG_FALLBACK_BACKGROUND = '#F4F1DE';
+const JPEG_FALLBACK_BACKGROUND = '#EDF4ED';
 const ALPHANUMERIC_CHAR_PATTERN = /[\p{L}\p{N}]/u;
 const TAG_EMOJI_PATTERN = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 const GRAPHEME_SEGMENTER =
@@ -24,14 +24,14 @@ export interface AvatarPaletteSwatch {
   foreground: string;
 }
 
-/** Curated 6-swatch warm journal palette meeting WCAG AA/AAA contrast. */
+/** Curated 6-swatch botanical & espresso palette meeting WCAG AAA contrast. */
 const AVATAR_PALETTE: readonly AvatarPaletteSwatch[] = [
-  { background: '#F5DDD5', foreground: '#7D301D' }, // Burnt Peach
-  { background: '#DCECE4', foreground: '#234C39' }, // Muted Teal
-  { background: '#F7E5C4', foreground: '#694611' }, // Apricot Cream
-  { background: '#DDE0EC', foreground: '#2D3047' }, // Twilight Indigo
-  { background: '#EAE4C8', foreground: '#4F4826' }, // Warm Sand
-  { background: '#F0D7D8', foreground: '#6E2A32' }, // Deep Rose Clay
+  { background: '#D4ECDC', foreground: '#1E4A30' }, // Muted Teal
+  { background: '#DCF0E1', foreground: '#254C33' }, // Celadon
+  { background: '#EBDCD7', foreground: '#51291E' }, // Espresso
+  { background: '#ECDADF', foreground: '#4A1820' }, // Rich Mahogany
+  { background: '#DDE8E2', foreground: '#264336' }, // Sage Mist
+  { background: '#EAE1D6', foreground: '#463322' }, // Warm Bark
 ];
 
 function splitGraphemes(text: string): string[] {
