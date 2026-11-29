@@ -3,6 +3,7 @@
  * theme initialization before first paint, and paper texture backdrop.
  */
 
+import { Analytics } from '@vercel/analytics/next';
 import type { Metadata, Viewport } from 'next';
 import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import { headers } from 'next/headers';
@@ -103,6 +104,7 @@ export default async function RootLayout({
           {children}
           <PwaInstallToast />
           <ServiceWorkerRegistrar />
+          <Analytics />
         </div>
       </body>
     </html>
