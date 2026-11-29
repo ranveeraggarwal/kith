@@ -85,6 +85,7 @@ export default async function RootLayout({
   children,
 }: RootLayoutProps): Promise<ReactNode> {
   const nonce = (await headers()).get('x-nonce') ?? undefined;
+  const isVercelRuntime = process.env.VERCEL === '1';
 
   return (
     <html
@@ -104,7 +105,7 @@ export default async function RootLayout({
           {children}
           <PwaInstallToast />
           <ServiceWorkerRegistrar />
-          <Analytics />
+          {isVercelRuntime ? <Analytics /> : null}
         </div>
       </body>
     </html>
