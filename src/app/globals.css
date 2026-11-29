@@ -4,33 +4,33 @@
   color-scheme: light;
 
   /* Core 5-color palette */
-  --muted-teal: #79b791;                 /* hsl(143, 30%, 60%) */
-  --celadon: #abd1b5;                    /* hsl(136, 29%, 75%) */
-  --mint-cream: #edf4ed;                 /* hsl(120, 24%, 94%) */
-  --espresso: #51291e;                   /* hsl(13, 46%, 22%) */
-  --rich-mahogany: #301014;              /* hsl(353, 50%, 13%) */
+  --jungle-teal: #6b9080;                /* hsl(154, 15%, 49%) */
+  --muted-teal: #a4c3b2;                 /* hsl(147, 21%, 70%) */
+  --frozen-water: #cce3de;               /* hsl(167, 29%, 85%) */
+  --azure-mist: #eaf4f4;                 /* hsl(180, 31%, 94%) */
+  --mint-cream: #f6fff8;                 /* hsl(133, 100%, 98%) */
 
-  /* Semantic tokens — Mint Cream & Espresso Light */
-  --bg-canvas: var(--mint-cream);        /* #EDF4ED soft mint-cream paper */
-  --bg-surface: hsl(120, 33%, 98%);      /* #F7FBF7 lifted note card */
-  --bg-subtle: hsl(134, 21%, 89%);       /* #DCE9DF recessed pill / hover */
-  --ink-primary: var(--rich-mahogany);   /* #301014 rich mahogany ink (WCAG AAA) */
-  --ink-secondary: hsl(9, 24%, 29%);     /* #5B3D38 warm secondary text (WCAG AAA) */
-  --ink-muted: hsl(9, 18%, 37%);         /* #6E524D timestamps & placeholders (WCAG AA) */
-  --border-subtle: color-mix(in srgb, var(--celadon) 55%, var(--bg-surface));
-  --border-strong: var(--celadon);       /* #ABD1B5 active input border */
-  --accent-primary: var(--espresso);     /* #51291E deep espresso */
-  --accent-primary-hover: hsl(12, 48%, 16%);
-  --accent-on-primary: hsl(120, 33%, 98%); /* #F7FBF7 crisp mint on espresso (WCAG AAA) */
-  --accent-ink: var(--espresso);         /* #51291E icons/active toolbar on light (WCAG AAA) */
-  --accent-sage-bg: hsl(131, 35%, 88%);  /* Soft celadon tint for "Met today" / synced badge */
-  --accent-sage-ink: hsl(144, 40%, 21%); /* Deep botanical ink (WCAG AAA) */
-  --accent-warm-bg: color-mix(in srgb, var(--celadon) 30%, var(--bg-surface));
-  --accent-warm-border: color-mix(in srgb, var(--muted-teal) 55%, var(--celadon));
-  --danger-ink: hsl(355, 61%, 40%);
-  --danger-bg: hsl(355, 62%, 93%);
-  --shadow-card: 0 1px 2px rgba(48, 16, 20, 0.05), 0 6px 20px rgba(48, 16, 20, 0.05);
-  --shadow-modal: 0 16px 48px rgba(48, 16, 20, 0.18);
+  /* Semantic tokens — Azure Mist & Jungle Teal Light */
+  --bg-canvas: var(--azure-mist);        /* #EAF4F4 calm misty backdrop */
+  --bg-surface: var(--mint-cream);       /* #F6FFF8 crisp lifted note card */
+  --bg-subtle: color-mix(in srgb, var(--frozen-water) 70%, var(--azure-mist));
+  --ink-primary: hsl(157, 24%, 15%);     /* #1C2E27 deep pine ink (WCAG AAA) */
+  --ink-secondary: hsl(155, 16%, 29%);   /* #3D554B secondary text (WCAG AAA) */
+  --ink-muted: hsl(155, 14%, 35%);       /* #4D675C timestamps & placeholders (WCAG AA) */
+  --border-subtle: var(--frozen-water);  /* #CCE3DE hairline divider */
+  --border-strong: var(--muted-teal);    /* #A4C3B2 active input border */
+  --accent-primary: hsl(155, 20%, 36%);  /* #4A6E5F deepened jungle teal (WCAG AA) */
+  --accent-primary-hover: hsl(156, 21%, 30%);
+  --accent-on-primary: var(--mint-cream); /* #F6FFF8 crisp mint on teal (WCAG AA) */
+  --accent-ink: hsl(155, 20%, 36%);      /* #4A6E5F icons/active toolbar on light */
+  --accent-sage-bg: var(--frozen-water); /* #CCE3DE "Met today" / synced badge */
+  --accent-sage-ink: hsl(156, 33%, 21%); /* #244739 deep teal ink (WCAG AAA) */
+  --accent-warm-bg: color-mix(in srgb, var(--frozen-water) 45%, var(--mint-cream));
+  --accent-warm-border: var(--muted-teal);
+  --danger-ink: hsl(0, 51%, 43%);
+  --danger-bg: hsl(0, 68%, 94%);
+  --shadow-card: 0 1px 2px rgba(28, 46, 39, 0.05), 0 6px 20px rgba(28, 46, 39, 0.05);
+  --shadow-modal: 0 16px 48px rgba(28, 46, 39, 0.16);
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
@@ -40,27 +40,27 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Semantic tokens — Rich Mahogany & Muted Teal Dark */
-  --bg-canvas: hsl(347, 35%, 8%);        /* #1B0D10 deepened rich mahogany */
-  --bg-surface: hsl(351, 32%, 12%);      /* #291518 elevated mahogany card */
-  --bg-subtle: hsl(355, 30%, 17%);       /* #381E20 muted pill / hover */
-  --ink-primary: var(--mint-cream);      /* #EDF4ED crisp mint-cream text */
-  --ink-secondary: hsl(133, 18%, 80%);   /* #C2D4C6 softened celadon (WCAG AAA) */
-  --ink-muted: hsl(135, 11%, 65%);       /* #9CB0A1 muted celadon (WCAG AAA) */
-  --border-subtle: hsl(356, 22%, 23%);
-  --border-strong: hsl(13, 28%, 34%);
-  --accent-primary: var(--muted-teal);   /* #79B791 muted teal */
-  --accent-primary-hover: hsl(143, 34%, 67%);
-  --accent-on-primary: hsl(350, 35%, 7%); /* #170B0D deep mahogany on teal (WCAG AAA) */
+  /* Semantic tokens — Deep Jungle Teal Dark */
+  --bg-canvas: hsl(156, 22%, 9%);        /* #121C18 deep pine canvas */
+  --bg-surface: hsl(159, 21%, 13%);      /* #1A2823 elevated pine card */
+  --bg-subtle: hsl(160, 20%, 17%);       /* #23352F muted pill / hover */
+  --ink-primary: var(--mint-cream);      /* #F6FFF8 crisp mint-cream text */
+  --ink-secondary: var(--muted-teal);    /* #A4C3B2 muted teal (WCAG AAA) */
+  --ink-muted: hsl(151, 15%, 59%);       /* #86A596 muted sage (WCAG AA) */
+  --border-subtle: hsl(157, 16%, 23%);
+  --border-strong: var(--jungle-teal);   /* #6B9080 active border */
+  --accent-primary: var(--muted-teal);   /* #A4C3B2 muted teal */
+  --accent-primary-hover: var(--frozen-water);
+  --accent-on-primary: hsl(156, 22%, 9%); /* #121C18 deep pine on teal (WCAG AAA) */
   --accent-ink: var(--muted-teal);
-  --accent-sage-bg: hsl(145, 27%, 16%);  /* Deep botanical surface */
-  --accent-sage-ink: var(--celadon);     /* #ABD1B5 celadon ink (WCAG AAA) */
-  --accent-warm-bg: color-mix(in srgb, var(--muted-teal) 12%, var(--bg-surface));
-  --accent-warm-border: color-mix(in srgb, var(--muted-teal) 32%, var(--border-subtle));
-  --danger-ink: hsl(355, 79%, 75%);
-  --danger-bg: hsl(353, 43%, 18%);
-  --shadow-card: 0 1px 2px rgba(12, 4, 6, 0.42), 0 8px 24px rgba(12, 4, 6, 0.34);
-  --shadow-modal: 0 20px 56px rgba(12, 4, 6, 0.65);
+  --accent-sage-bg: hsl(160, 27%, 17%);  /* Deep teal badge surface */
+  --accent-sage-ink: var(--frozen-water); /* #CCE3DE frozen water ink (WCAG AAA) */
+  --accent-warm-bg: color-mix(in srgb, var(--jungle-teal) 16%, var(--bg-surface));
+  --accent-warm-border: color-mix(in srgb, var(--jungle-teal) 45%, var(--border-subtle));
+  --danger-ink: hsl(0, 79%, 76%);
+  --danger-bg: hsl(355, 27%, 18%);
+  --shadow-card: 0 1px 2px rgba(6, 12, 10, 0.38), 0 8px 24px rgba(6, 12, 10, 0.3);
+  --shadow-modal: 0 20px 56px rgba(6, 12, 10, 0.62);
 }
 
 *,

@@ -10,7 +10,7 @@ export const MAX_AVATAR_SIZE_PX = 256;
 export const MAX_AVATAR_INPUT_BYTES = 10 * 1024 * 1024;
 
 const AVATAR_ENCODE_QUALITY = 0.85;
-const JPEG_FALLBACK_BACKGROUND = '#EDF4ED';
+const JPEG_FALLBACK_BACKGROUND = '#EAF4F4';
 const ALPHANUMERIC_CHAR_PATTERN = /[\p{L}\p{N}]/u;
 const TAG_EMOJI_PATTERN = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 const GRAPHEME_SEGMENTER =
@@ -24,14 +24,14 @@ export interface AvatarPaletteSwatch {
   foreground: string;
 }
 
-/** Curated 6-swatch botanical & espresso palette meeting WCAG AAA contrast. */
+/** Curated 6-swatch seafoam & botanical palette meeting WCAG AAA contrast. */
 const AVATAR_PALETTE: readonly AvatarPaletteSwatch[] = [
-  { background: '#D4ECDC', foreground: '#1E4A30' }, // Muted Teal
-  { background: '#DCF0E1', foreground: '#254C33' }, // Celadon
-  { background: '#EBDCD7', foreground: '#51291E' }, // Espresso
-  { background: '#ECDADF', foreground: '#4A1820' }, // Rich Mahogany
-  { background: '#DDE8E2', foreground: '#264336' }, // Sage Mist
-  { background: '#EAE1D6', foreground: '#463322' }, // Warm Bark
+  { background: '#D6E6DF', foreground: '#1F4234' }, // Jungle Teal
+  { background: '#CCE3DE', foreground: '#1C3F3A' }, // Frozen Water
+  { background: '#D8ECEE', foreground: '#1E4247' }, // Azure Mist
+  { background: '#DCE9E1', foreground: '#234632' }, // Muted Sage
+  { background: '#D8E3EC', foreground: '#233C52' }, // Sea Slate
+  { background: '#E0EAE2', foreground: '#2B4736' }, // Eucalyptus
 ];
 
 function splitGraphemes(text: string): string[] {
