@@ -26,6 +26,7 @@ import {
   getRepository,
 } from '@/lib/data/get-repository';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
+import { runTrackedMutation } from '@/lib/mutation-seq';
 import type { Friend, Note, SortMode, UpsertFriendInput } from '@/lib/types';
 
 import styles from './home.module.css';
@@ -117,9 +118,10 @@ export default function HomePage(): ReactElement {
   }
 
   async function handleCreateFriend(input: UpsertFriendInput): Promise<void> {
-    mutationSeqRef.current += 1;
-    const createdFriend = await repo.createFriend(input);
-    setFriends((previous) => [createdFriend, ...previous]);
+    await runTrackedMutation(mutationSeqRef, async () => {
+      const createdFriend = await repo.createFriend(input);
+      setFriends((previous) => [createdFriend, ...previous]);
+    });
   }
 
   if (loadError !== null) {

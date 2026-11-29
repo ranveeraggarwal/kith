@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { exportPortableJournal, importPortableJournal } from '@/lib/data/journal-backup';
 import { LocalJournalDb } from '@/lib/data/local-journal-db';
+import { STAGED_AVATAR_GRACE_MS } from '@/lib/data/local-journal-idb';
 import { LocalJournalRepository } from '@/lib/data/local-journal-repo';
 
 describe('journal-backup & LocalJournalDb M4 invariants', () => {
@@ -59,7 +60,7 @@ describe('journal-backup & LocalJournalDb M4 invariants', () => {
     expect(metaAfter.localWriteSeq).toBe(seqBeforeImport + 1);
   });
 
-  it('spares freshly staged dirty avatars (<300s) during gcUnreferencedAvatars', async () => {
+  it('spares staged dirty avatars within STAGED_AVATAR_GRACE_MS during gcUnreferencedAvatars', async () => {
     const db = new LocalJournalDb('test-gc');
     const nowMs = 1_700_000_000_000;
     await db.putAvatar({
@@ -68,7 +69,7 @@ describe('journal-backup & LocalJournalDb M4 invariants', () => {
       mimeType: 'image/webp',
       driveFileId: null,
       dirty: true,
-      stagedAtMs: nowMs - 60_000,
+      stagedAtMs: nowMs - 60 * 60 * 1000,
     });
     await db.putAvatar({
       key: 'stale.webp',
@@ -76,7 +77,7 @@ describe('journal-backup & LocalJournalDb M4 invariants', () => {
       mimeType: 'image/webp',
       driveFileId: null,
       dirty: true,
-      stagedAtMs: nowMs - 400_000,
+      stagedAtMs: nowMs - STAGED_AVATAR_GRACE_MS - 1,
     });
 
     const removed = await db.gcUnreferencedAvatars(nowMs);

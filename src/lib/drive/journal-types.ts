@@ -5,8 +5,15 @@
 
 import type { Friend, Note } from '@/lib/types';
 
-/** Current JSON schema version written inside encrypted `journal.json`. */
-export const JOURNAL_SCHEMA_VERSION = 1;
+/**
+ * Current JSON schema version written inside encrypted `journal.json`.
+ *
+ * v2: avatars are sealed as `KTH2` envelopes bound to their `avatarKey`.
+ * v1 builds cannot open `KTH2` and would cache the ciphertext as an image,
+ * so the bump makes them stop at `SchemaVersionTooNewError` ("refresh Kith")
+ * before downloading any avatar. v1 journals are still read normally.
+ */
+export const JOURNAL_SCHEMA_VERSION = 2;
 /** Constant owner identifier used on local-first single-player records. */
 export const LOCAL_OWNER_ID = 'local';
 

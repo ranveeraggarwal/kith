@@ -8,7 +8,7 @@
 
 import { Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 
@@ -22,6 +22,7 @@ import { PinnedContextCard } from '@/components/pinned-context-card';
 import { getLocalJournalRepository, getRepository } from '@/lib/data/get-repository';
 import { formatNoteDateDisplay } from '@/lib/dates';
 import { computeFriendStats, sortNotesChronologically } from '@/lib/friends-logic';
+import { resolveFriendRouteId } from '@/lib/offline-friend-route';
 import type { Note, NoteSortOrder } from '@/lib/types';
 
 import styles from './friend-detail.module.css';
@@ -63,7 +64,8 @@ function getDeleteDialogCopy(
 /** Renders the Friend Detail page at `/friends/[id]`. */
 export default function FriendDetailPage(): ReactElement {
   const params = useParams<{ id: string }>();
-  const friendId = typeof params.id === 'string' ? params.id : '';
+  const pathname = usePathname();
+  const friendId = resolveFriendRouteId(typeof params.id === 'string' ? params.id : '', pathname);
   const detail = useFriendDetail(friendId);
 
   const [noteOrder, setNoteOrder] = useState<NoteSortOrder>('desc');

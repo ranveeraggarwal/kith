@@ -35,6 +35,7 @@ export function DriveCallbackBanner(): ReactElement | null {
   const searchParams = useSearchParams();
   const driveErrorParam = searchParams.get('drive_error');
   const driveStatusParam = searchParams.get('drive');
+  // Latch the initial error in state so Next.js 16's patched history.replaceState does not clear it.
   const [latchedError] = useState<string | null>(() => driveErrorParam);
   const [dismissed, setDismissed] = useState<boolean>(false);
 

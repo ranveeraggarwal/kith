@@ -78,8 +78,8 @@ Include these exact HTML `id` attributes so automated tests and QA scripts can l
 
 ### 3.2 Google Drive Storage Layout (`drive.appdata` scope)
 - Hidden app-private space: **`appDataFolder`** (invisible in Drive UI, excluded from Drive search, and isolated from other OAuth apps and AI agents).
-  - **`journal.json`** (`appProperties.kithRole = 'journal'`): AES-256-GCM envelope (`{ format: 'kith-envelope', v: 1, k, iv, ct }`) with a fresh random 256-bit key per upload wrapping `{ schemaVersion: 1, friends: StoredFriend[], notes: Note[], tombstones: DeletedTombstone[] }`.
-  - **`<uuid>.bin`** (`appProperties.kithRole = 'avatar'`): `KTH1 || key || iv || ciphertext` AES-256-GCM sealed `<= 256px` WebP/JPEG/PNG friend avatar binaries referenced by `avatarDriveFileId`.
+  - **`journal.json`** (`appProperties.kithRole = 'journal'`): AES-256-GCM envelope (`{ format: 'kith-envelope', v: 1, k, iv, ct }`) with a fresh random 256-bit key per upload wrapping `{ schemaVersion: 2, friends: StoredFriend[], notes: Note[], tombstones: DeletedTombstone[] }` (v2 marks `KTH2` avatarKey-bound avatar envelopes; v1 journals remain readable, and v1 builds stop with a "refresh Kith" error instead of mis-reading `KTH2` avatars).
+  - **`<uuid>.bin`** (`appProperties.kithRole = 'avatar'`): `KTH2 || key || iv || ciphertext` AES-256-GCM sealed (AAD bound to the avatar's `avatarKey`; legacy `KTH1` files remain readable) `<= 256px` WebP/JPEG/PNG friend avatar binaries referenced by `avatarDriveFileId`.
 - Multi-device sync (`src/lib/drive/journal-merge.ts`) deterministically merges local and remote snapshots by per-record `updatedAt`, propagates deletes via 90-day tombstones (cascading deleted friends to their notes), and cleans up orphaned remote avatar files after a 30-day grace window via `DELETE`.
 
 ---

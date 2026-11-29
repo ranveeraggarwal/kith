@@ -110,6 +110,8 @@ export function mergeJournalSnapshots(
     if (candidate === undefined) {
       continue;
     }
+    // Delete-wins policy for friend tombstones prevents empty-shell resurrection after cascade
+    // delete; only an explicit restore (`restoredAt` after the tombstone) brings a friend back.
     const deleted = tombstonesByKey.get(tombstoneKey('friend', id));
     const friendEffectiveOrigin =
       maxIso(candidate.createdAt, candidate.restoredAt) ?? candidate.createdAt;

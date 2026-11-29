@@ -23,6 +23,12 @@ export interface FriendListRowProps {
   friend: FriendWithStats;
 }
 
+/**
+ * Formats a friend's total note count into a grammatically correct label.
+ *
+ * @param noteCount Total number of notes recorded for the friend.
+ * @returns Human-readable note count label.
+ */
 function formatNoteCount(noteCount: number): string {
   if (noteCount === 1) {
     return '1 note';
@@ -30,6 +36,12 @@ function formatNoteCount(noteCount: number): string {
   return `${noteCount} notes`;
 }
 
+/**
+ * Determines whether a meetup recency count qualifies for the recent sage pill.
+ *
+ * @param daysSinceMet Whole calendar days elapsed since the latest meetup.
+ * @returns True when the friend was met within the last 7 days (inclusive).
+ */
 function isRecentMeetup(daysSinceMet: number | null): boolean {
   if (daysSinceMet === null) {
     return false;
@@ -48,7 +60,7 @@ export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
     ? 'recency-badge recency-badge-recent'
     : 'recency-badge';
   const snippetText = friend.matchedSnippet;
-  const isPinnedSnippet = snippetText !== null && snippetText.startsWith('Pinned: ');
+  const isPinnedSnippet = friend.matchedSnippetSource === 'pinned';
 
   return (
     <Link href={`/friends/${friend.id}`} className={styles.rowLink}>

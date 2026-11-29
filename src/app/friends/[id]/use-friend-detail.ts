@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { NoteEditorSubmitPayload } from '@/components/note-editor-modal';
 import { getDriveSyncManager, getRepository } from '@/lib/data/get-repository';
 import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
+import { runTrackedMutation } from '@/lib/mutation-seq';
 import type { Friend, Note, UpsertFriendInput } from '@/lib/types';
 
 /** Target entity currently pending confirmation in the delete dialog. */
@@ -101,9 +102,11 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     if (friend === null) {
       return;
     }
-    mutationSeqRef.current += 1;
-    const updated = await getRepository().updateFriend(friend.id, patch);
-    setFriend(updated);
+    const friendIdToUpdate = friend.id;
+    await runTrackedMutation(mutationSeqRef, async () => {
+      const updated = await getRepository().updateFriend(friendIdToUpdate, patch);
+      setFriend(updated);
+    });
   }
 
   async function saveNote(
@@ -113,22 +116,24 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
     if (friend === null) {
       return;
     }
-    mutationSeqRef.current += 1;
-    const repo = getRepository();
-    if (editingNote !== null) {
-      try {
-        const updated = await repo.updateNote(editingNote.id, payload);
-        setNotes((items) => items.map((item) => (item.id === updated.id ? updated : item)));
-        return;
-      } catch (error: unknown) {
-        // If another device deleted the note while open, preserve the user's edit as a new note.
-        if (!(error instanceof Error) || error.message !== 'Note not found.') {
-          throw error;
+    const ownerFriendId = friend.id;
+    await runTrackedMutation(mutationSeqRef, async () => {
+      const repo = getRepository();
+      if (editingNote !== null) {
+        try {
+          const updated = await repo.updateNote(editingNote.id, payload);
+          setNotes((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+          return;
+        } catch (error: unknown) {
+          // If another device deleted the note while open, preserve the user's edit as a new note.
+          if (!(error instanceof Error) || error.message !== 'Note not found.') {
+            throw error;
+          }
         }
       }
-    }
-    const created = await repo.createNote({ friendId: friend.id, ...payload });
-    setNotes((items) => [created, ...items]);
+      const created = await repo.createNote({ friendId: ownerFriendId, ...payload });
+      setNotes((items) => [created, ...items]);
+    });
   }
 
   async function confirmDelete(target: FriendDeleteTarget): Promise<boolean> {
@@ -158,6 +163,8 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
       setDeleteError(toErrorMessage(error, fallback));
       return false;
     } finally {
+      // Trailing bump (see `runTrackedMutation`) discards loads that overlapped the delete.
+      mutationSeqRef.current += 1;
       setIsDeleting(false);
     }
   }

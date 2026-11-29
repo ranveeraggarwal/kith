@@ -37,6 +37,13 @@ export interface StoredMetaRow extends SyncMetaRecord {
   key: string;
 }
 
+/**
+ * How long an unreferenced, never-uploaded avatar staged by the friend form
+ * survives garbage collection. Long enough that a form left open (in any tab)
+ * never loses its picked photo; abandoned stages are reclaimed after a day.
+ */
+export const STAGED_AVATAR_GRACE_MS = 24 * 60 * 60 * 1000;
+
 /** Initial sync metadata before Google Drive has been connected. */
 export const DEFAULT_SYNC_META: SyncMetaRecord = {
   folderId: null,

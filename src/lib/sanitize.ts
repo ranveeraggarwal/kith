@@ -22,7 +22,11 @@ const SPECIAL_MARKUP: ReadonlyArray<readonly [string, string]> = [
 const MAX_SANITIZE_PASSES = 10;
 const CANONICAL_OR_ANGLE_PATTERN = /<\/?(?:p|strong|em|u|ul|ol|li)>|<br>|[<>]/g;
 const BLOCK_BREAK_PATTERN = /<\/(?:p|li|div|ul|ol)\s*>|<br\s*\/?>/gi;
-const ENTITY_PATTERN = /&(?:amp|lt|gt|quot|#39|#x27|apos|nbsp);/gi;
+/**
+ * Named and numeric entities matched in ONE pass, so decoded output is never
+ * re-scanned (`&amp;#60;` must become the literal text `&#60;`, not `<`).
+ */
+const ENTITY_PATTERN = /&(?:amp|lt|gt|quot|apos|nbsp);|&#(\d+);|&#x([0-9a-f]+);/gi;
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -218,15 +222,11 @@ export function sanitizeNoteHtml(rawHtml: string): string {
   return escapeResidualAngles(current);
 }
 
-/**
- * Extracts normalized plain text from sanitized note HTML for search indexing.
- *
- * @param sanitizedHtml Sanitized note HTML string.
- * @returns Plain text with decoded entities and collapsed whitespace.
- */
-const NUMERIC_ENTITY_PATTERN = /&#(\d+);|&#x([0-9a-f]+);/gi;
-
-function decodeNumericEntity(match: string, dec?: string, hex?: string): string {
+function decodeEntity(entity: string, dec?: string, hex?: string): string {
+  const named = HTML_ENTITY_MAP[entity.toLowerCase()];
+  if (named !== undefined) {
+    return named;
+  }
   const codePoint = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex ?? '', 16);
   if (
     !Number.isFinite(codePoint) ||
@@ -234,21 +234,24 @@ function decodeNumericEntity(match: string, dec?: string, hex?: string): string 
     codePoint > 0x10ffff ||
     (codePoint >= 0xd800 && codePoint <= 0xdfff)
   ) {
-    return match;
+    return entity;
   }
   return String.fromCodePoint(codePoint);
 }
 
+/**
+ * Extracts normalized plain text from sanitized note HTML for search indexing.
+ *
+ * @param sanitizedHtml Sanitized note HTML string.
+ * @returns Plain text with decoded entities and collapsed whitespace.
+ */
 export function htmlToPlainText(sanitizedHtml: string): string {
   if (sanitizedHtml.length === 0) {
     return '';
   }
   const withSpacing = sanitizedHtml.replace(BLOCK_BREAK_PATTERN, ' ');
   const withoutTags = withSpacing.replace(/<[^>]*>/g, '');
-  const decodedNamed = withoutTags.replace(ENTITY_PATTERN, (entity: string): string => {
-    return HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity;
-  });
-  const decoded = decodedNamed.replace(NUMERIC_ENTITY_PATTERN, decodeNumericEntity);
+  const decoded = withoutTags.replace(ENTITY_PATTERN, decodeEntity);
   return decoded.replace(/\s+/g, ' ').trim();
 }
 

@@ -7,14 +7,15 @@ import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import { clearAllNoteDrafts } from '@/lib/drafts';
 import { bindWindowNetworkListeners } from '@/lib/drive/cross-tab';
 import type { CrossTabEvent } from '@/lib/drive/cross-tab';
-import { findDriveJournalFiles } from '@/lib/drive/drive-api';
+import { downloadDriveJournal, findDriveJournalFiles } from '@/lib/drive/drive-api';
 import {
   detectLocalAccountConflict,
   fetchDriveSessionStatus,
   requestDriveAccessToken,
 } from '@/lib/drive/drive-auth-client';
-import { DriveUnauthorizedError } from '@/lib/drive/drive-http';
+import { DriveNotFoundError, DriveUnauthorizedError } from '@/lib/drive/drive-http';
 import { quarantineCorruptedJournal } from '@/lib/drive/drive-media-api';
+import { JournalCorruptedError } from '@/lib/drive/journal-types';
 import type { DriveSyncStatus, SyncStateSnapshot } from '@/lib/drive/journal-types';
 
 /** Cached short-lived Google Drive OAuth access token. */
@@ -130,12 +131,22 @@ export async function acquireDriveToken(
   };
 }
 
-/** Discovers and quarantines all corrupted `journal.json` files in `appDataFolder`. */
+/**
+ * Opens every `journal.json` in `appDataFolder`, merges readable ones into
+ * local state, and quarantines only files that fail to decrypt or validate.
+ *
+ * Healthy duplicates may hold another device's unsynced edits, so they must
+ * never be renamed away unread.
+ *
+ * @returns Active avatar keys after merging readable files, or `null` when no
+ *     readable file changed local data.
+ */
 export async function quarantineAllJournalFiles(
+  db: LocalJournalDb,
   accessToken: string,
   knownFileId: string | null,
   fetchImpl: typeof fetch,
-): Promise<void> {
+): Promise<ReadonlySet<string> | null> {
   const discovered = await findDriveJournalFiles(accessToken, fetchImpl);
   const targets = new Set<string>();
   if (discovered.primaryFileId !== null) {
@@ -147,9 +158,36 @@ export async function quarantineAllJournalFiles(
   if (knownFileId !== null) {
     targets.add(knownFileId);
   }
+  const meta = await db.getSyncMeta();
+  let mergedActiveKeys: ReadonlySet<string> | null = null;
   for (const fileId of targets) {
-    await quarantineCorruptedJournal(accessToken, fileId, fetchImpl);
+    try {
+      const downloaded = await downloadDriveJournal(accessToken, fileId, fetchImpl);
+      const atomic = await db.mergeRemoteSnapshotAtomic(
+        downloaded.snapshot,
+        downloaded.serverDateIso,
+        meta.lastSyncedAt,
+        meta.lastSyncedLocalAt,
+      );
+      if (atomic.result.localChanged) {
+        mergedActiveKeys = new Set(
+          atomic.result.merged.friends
+            .map((friend) => friend.avatarKey)
+            .filter((key): key is string => key !== null),
+        );
+      }
+    } catch (error: unknown) {
+      if (error instanceof DriveNotFoundError) {
+        continue;
+      }
+      if (error instanceof JournalCorruptedError) {
+        await quarantineCorruptedJournal(accessToken, fileId, fetchImpl);
+        continue;
+      }
+      throw error;
+    }
   }
+  return mergedActiveKeys;
 }
 
 /** Executes `task` with an access token, retrying once on `DriveUnauthorizedError`. */

@@ -30,6 +30,7 @@ export async function uploadAndLinkDirtyAvatars(
   );
   const avatarByKey = new Map(avatars.map((item) => [item.key, item]));
 
+  // Reconcile any friends whose avatar was already uploaded in an earlier partial run.
   const backfillMap = new Map<string, string>();
   for (const friend of snapshot.friends) {
     if (friend.avatarKey !== null && friend.avatarDriveFileId === null) {
@@ -131,6 +132,35 @@ export async function downloadMissingAvatarsBounded(
   return { downloadedAny, newlyMissingIds };
 }
 
+/** Revisions merged when either head revision is missing from the listing. */
+const FALLBACK_SKIPPED_REVISIONS = 3;
+
+/**
+ * Picks the revisions written between this device's last-seen head and its
+ * own upload.
+ *
+ * Either head can be absent from Drive's listing (the revisions list lags
+ * right after an upload, or an old revision was pruned). In that case the
+ * nearest revisions before the new head are merged instead of skipping
+ * reconciliation; merging an already-seen revision is a harmless no-op.
+ *
+ * @param revisionIds Drive revision IDs, oldest first.
+ * @param previousHeadRevisionId Head revision observed when the journal was downloaded.
+ * @param newHeadRevisionId Head revision returned by this device's upload.
+ * @returns Revision IDs to download and merge (possibly empty).
+ */
+export function selectSkippedRevisionIds(
+  revisionIds: ReadonlyArray<string>,
+  previousHeadRevisionId: string | null,
+  newHeadRevisionId: string | null,
+): string[] {
+  const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
+  const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : -1;
+  const upper = endIdx >= 0 ? endIdx : revisionIds.length;
+  const lower = startIdx >= 0 ? startIdx + 1 : Math.max(0, upper - FALLBACK_SKIPPED_REVISIONS);
+  return lower < upper ? revisionIds.slice(lower, upper) : [];
+}
+
 /** Downloads and merges intervening Drive revisions when a concurrent PATCH bumped `version`. */
 export async function reconcileSkippedRevisions(
   db: LocalJournalDb,
@@ -145,15 +175,7 @@ export async function reconcileSkippedRevisions(
   signal?: AbortSignal,
 ): Promise<{ merged: JournalSnapshot; writeSeq: number; localChanged: boolean } | null> {
   const revisionIds = await listDriveJournalRevisionIds(accessToken, fileId, fetchImpl, signal);
-  if (revisionIds.length < 2) {
-    return null;
-  }
-  const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
-  const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : revisionIds.length - 1;
-  if (startIdx < 0 || endIdx <= startIdx + 1) {
-    return null;
-  }
-  const skippedIds = revisionIds.slice(startIdx + 1, endIdx);
+  const skippedIds = selectSkippedRevisionIds(revisionIds, previousHeadRevisionId, newHeadRevisionId);
   if (skippedIds.length === 0) {
     return null;
   }

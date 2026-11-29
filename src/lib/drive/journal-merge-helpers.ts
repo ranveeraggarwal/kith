@@ -142,9 +142,11 @@ export function isDormantDeletedRecord(
   if (existsOnRemote || lastSyncedServerAt === null || remotePrunedBefore === null) {
     return false;
   }
+  // Server clock vs server clock: did this device miss pruned tombstones?
   if (compareIsoTimestamps(lastSyncedServerAt, remotePrunedBefore) >= 0) {
     return false;
   }
+  // Device clock vs device clock: was this record untouched locally since last sync?
   const localBaseline = lastSyncedLocalAt ?? lastSyncedServerAt;
   return compareIsoTimestamps(recordUpdatedAt, localBaseline) <= 0;
 }

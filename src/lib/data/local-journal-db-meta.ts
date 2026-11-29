@@ -12,6 +12,7 @@ import {
   META_STORE,
   normalizeSyncMeta,
   NOTES_STORE,
+  STAGED_AVATAR_GRACE_MS,
   TOMBSTONES_STORE,
 } from '@/lib/data/local-journal-idb';
 import type { StoredMetaRow } from '@/lib/data/local-journal-idb';
@@ -20,8 +21,6 @@ import type {
   StoredFriend,
   SyncMetaRecord,
 } from '@/lib/drive/journal-types';
-
-const STAGED_AVATAR_GRACE_MS = 300_000;
 
 /** Wraps a `SyncMetaRecord` with its fixed primary key for `META_STORE`. */
 export function toStoredMetaRow(meta: SyncMetaRecord): StoredMetaRow {
