@@ -2,6 +2,8 @@
 
 .card {
   padding: 14px 16px;
+  background-color: var(--accent-warm-bg);
+  border-color: var(--accent-warm-border);
 }
 
 .emptyPrompt {
@@ -28,7 +30,7 @@
 
 .emptyIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--accent-ink);
 }
 
 .headerRow {

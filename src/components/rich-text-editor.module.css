@@ -52,14 +52,14 @@
 }
 
 .toolbarButtonActive {
-  background-color: color-mix(in srgb, var(--accent-primary) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
-  color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
+  color: var(--accent-ink);
 }
 
 .toolbarButtonActive:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-  color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  color: var(--accent-ink);
 }
 
 .toolbarDivider {
