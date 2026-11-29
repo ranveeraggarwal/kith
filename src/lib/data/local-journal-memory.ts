@@ -4,7 +4,7 @@
  * IndexedDB via `LocalJournalDb` and fail loudly on storage errors.
  */
 
-import { DEFAULT_SYNC_META } from '@/lib/data/local-journal-idb';
+import { DEFAULT_SYNC_META, STAGED_AVATAR_GRACE_MS } from '@/lib/data/local-journal-idb';
 import { mergeJournalSnapshots } from '@/lib/drive/journal-merge';
 import type { JournalMergeResult } from '@/lib/drive/journal-merge';
 import { JOURNAL_SCHEMA_VERSION } from '@/lib/drive/journal-types';
@@ -250,7 +250,7 @@ export class MemoryJournalStore {
         record.dirty &&
         record.driveFileId === null &&
         typeof record.stagedAtMs === 'number' &&
-        nowMs - record.stagedAtMs < 300_000;
+        nowMs - record.stagedAtMs < STAGED_AVATAR_GRACE_MS;
       if (isFreshStaged) {
         continue;
       }

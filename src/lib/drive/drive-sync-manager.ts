@@ -230,25 +230,32 @@ export class DriveSyncManager {
     }
   }
 
-  /** Quarantines all corrupted remote `journal.json` files and re-uploads local state. */
+  /**
+   * Merges readable remote `journal.json` files, quarantines corrupted ones,
+   * and re-uploads local state.
+   */
   async recoverCorruptedJournal(): Promise<void> {
     if (!this.snapshot.connected) {
       return;
     }
     const epoch = this.connectionEpoch;
-    await withDriveSyncLock(async () => {
+    const mergedActiveKeys = await withDriveSyncLock(async () => {
       if (epoch !== this.connectionEpoch) {
-        return;
+        return null;
       }
       const meta = await this.db.getSyncMeta();
-      await withRefreshedDriveToken(
+      const merged = await withRefreshedDriveToken(
         (forceRefresh) => this.acquireAccessToken(forceRefresh),
-        (token) => quarantineAllJournalFiles(token, meta.journalFileId, this.fetchImpl),
+        (token) => quarantineAllJournalFiles(this.db, token, meta.journalFileId, this.fetchImpl),
       );
       await this.db.updateSyncMeta({ journalFileId: null, dirty: true });
+      return merged;
     });
     if (epoch !== this.connectionEpoch) {
       return;
+    }
+    if (mergedActiveKeys !== null) {
+      this.notifyRemoteListeners(mergedActiveKeys);
     }
     this.updateSnapshot({ status: 'synced', errorMessage: null });
     await this.syncNow();

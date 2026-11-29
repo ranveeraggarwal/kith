@@ -18,6 +18,7 @@ import {
   reconcileSkippedRevisions,
   uploadAndLinkDirtyAvatars,
 } from '@/lib/drive/drive-sync-helpers';
+import { AVATAR_DELETE_GRACE_MS } from '@/lib/drive/journal-merge-helpers';
 
 const MAX_REVISION_RECONCILE_RETRIES = 2;
 
@@ -45,8 +46,13 @@ export async function runDriveSyncCycle(
 ): Promise<DriveSyncCycleResult> {
   const { signal, onJournalMerged } = options;
   const initialMeta = await db.getSyncMeta();
+
+  // 1. Discover canonical journal.json (and any concurrent duplicates) inside appDataFolder first.
+  //    Running this before local migration/avatar uploads ensures an expired or legacy drive.file
+  //    token fails fast (401/403) without mutating IndexedDB.
   const journalFiles = await findDriveJournalFiles(accessToken, fetchImpl, signal);
 
+  // Seamless migration: if previously synced to a visible Drive folder, re-upload avatars into appDataFolder.
   const migratedFromVisibleFolder =
     initialMeta.folderId !== null && initialMeta.folderId !== APP_DATA_FOLDER_ID;
   if (migratedFromVisibleFolder) {
@@ -59,6 +65,7 @@ export async function runDriveSyncCycle(
     });
   }
 
+  // 2. Upload referenced dirty local avatars (AES-GCM wrapped) and atomically link Drive IDs.
   const linkedAvatars = await uploadAndLinkDirtyAvatars(db, accessToken, fetchImpl, signal);
 
   let nextJournalFileId = journalFiles.primaryFileId;
@@ -73,7 +80,7 @@ export async function runDriveSyncCycle(
   let fetchedVersion: number | null = null;
   let fetchedHeadRevisionId: string | null = null;
 
-  // 1. Merge primaryFileId BEFORE duplicateFileIds so the canonical file anchors state first.
+  // 3. Merge primaryFileId BEFORE duplicateFileIds so the canonical file anchors state first.
   if (nextJournalFileId !== null) {
     try {
       const remote = await downloadDriveJournal(accessToken, nextJournalFileId, fetchImpl, signal);
@@ -216,6 +223,7 @@ export async function runDriveSyncCycle(
     remoteDataArrived = true;
   }
 
+  // Delete orphaned avatars past the 30-day grace window in appDataFolder.
   const failedAvatarDeletes: string[] = [];
   for (const deleteId of avatarIdsReadyToDelete) {
     const confirmed = await deleteAppDataFileConfirmed(accessToken, deleteId, fetchImpl, signal);
@@ -223,9 +231,13 @@ export async function runDriveSyncCycle(
       failedAvatarDeletes.push(deleteId);
     }
   }
+  const retryOrphanedAt = new Date(
+    Date.parse(serverDateIso) - AVATAR_DELETE_GRACE_MS,
+  ).toISOString();
   const retainedPendingDeletes = [
     ...(finalSnapshot.pendingAvatarDeletes ?? []),
-    ...failedAvatarDeletes.map((fileId) => ({ fileId, orphanedAt: serverDateIso })),
+    // Already past grace: backdate so the next sync retries instead of waiting another 30 days.
+    ...failedAvatarDeletes.map((fileId) => ({ fileId, orphanedAt: retryOrphanedAt })),
   ];
 
   const syncedAt = serverDateIso;

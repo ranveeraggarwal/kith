@@ -160,6 +160,7 @@ describe('filterFriends', () => {
     const withStaleSnippet = enriched.map((friend) => ({
       ...friend,
       matchedSnippet: 'stale',
+      matchedSnippetSource: 'note' as const,
     }));
 
     const result = filterFriends(withStaleSnippet, notes, '   ');
@@ -175,6 +176,7 @@ describe('filterFriends', () => {
     expect(filterFriends(enriched, notes, 'PEANUT')[0].matchedSnippet).toBe(
       'Pinned: Partner: Sam · Peanut allergy',
     );
+    expect(filterFriends(enriched, notes, 'PEANUT')[0].matchedSnippetSource).toBe('pinned');
   });
 
   it('matches inside note contentText and produces a clean single-line snippet from the newest matching note', () => {
