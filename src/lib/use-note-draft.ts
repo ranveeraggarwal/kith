@@ -13,6 +13,7 @@ import {
   DRAFT_DEBOUNCE_MS,
   loadNoteDraft,
   saveNoteDraft,
+  subscribeNoteDraftWipe,
 } from '@/lib/drafts';
 import { isEmptyNoteHtml, sanitizeNoteHtml } from '@/lib/sanitize';
 import type { Note } from '@/lib/types';
@@ -140,9 +141,16 @@ export function useNoteDraft(
         flushPending();
       }
     }
+    const unsubscribeWipe = subscribeNoteDraftWipe(() => {
+      skipFlushRef.current = true;
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      setDraftRestored(false);
+    });
     window.addEventListener('pagehide', flushPending);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      unsubscribeWipe();
       window.removeEventListener('pagehide', flushPending);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       flushPending();

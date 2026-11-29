@@ -1,24 +1,24 @@
 /**
  * @fileoverview Single atomic bidirectional Google Drive (`appDataFolder`)
  * sync cycle executor: seamless migration from legacy visible folders,
- * AES-GCM wrapped avatar/journal sync, duplicate file reconciliation,
- * revision-jump recovery, and 30-day delayed cleanup.
+ * AES-GCM wrapped avatar/journal sync, primary-first duplicate reconciliation,
+ * revision-jump recovery, and confirmed 30-day delayed cleanup.
  */
 
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import {
-  APP_DATA_FOLDER_ID,
   downloadDriveJournal,
   findDriveJournalFiles,
   uploadDriveJournal,
 } from '@/lib/drive/drive-api';
-import { DriveNotFoundError } from '@/lib/drive/drive-http';
-import { deleteAppDataFileBestEffort } from '@/lib/drive/drive-media-api';
+import { APP_DATA_FOLDER_ID, DriveNotFoundError } from '@/lib/drive/drive-http';
+import { deleteAppDataFileConfirmed } from '@/lib/drive/drive-media-api';
 import {
   downloadMissingAvatarsBounded,
   reconcileSkippedRevisions,
   uploadAndLinkDirtyAvatars,
 } from '@/lib/drive/drive-sync-helpers';
+import { AVATAR_DELETE_GRACE_MS } from '@/lib/drive/journal-merge-helpers';
 
 const MAX_REVISION_RECONCILE_RETRIES = 2;
 
@@ -77,32 +77,10 @@ export async function runDriveSyncCycle(
   let serverDateIso = new Date().toISOString();
   const syncLocalIso = new Date().toISOString();
   let mustUpload = initialMeta.dirty || linkedAvatars || migratedFromVisibleFolder;
-
-  const mergedDuplicateFileIds: string[] = [];
-  for (const dupId of journalFiles.duplicateFileIds) {
-    try {
-      const dupDownloaded = await downloadDriveJournal(accessToken, dupId, fetchImpl, signal);
-      const atomicDup = await db.mergeRemoteSnapshotAtomic(
-        dupDownloaded.snapshot,
-        dupDownloaded.serverDateIso,
-        initialMeta.lastSyncedAt,
-        initialMeta.lastSyncedLocalAt,
-      );
-      finalSnapshot = atomicDup.result.merged;
-      syncWriteSeq = atomicDup.writeSeq;
-      if (atomicDup.result.localChanged) {
-        remoteDataArrived = true;
-      }
-      mustUpload = true;
-      mergedDuplicateFileIds.push(dupId);
-    } catch {
-      // Preserve unreadable/failed duplicates untouched so no edits are permanently lost.
-    }
-  }
-
   let fetchedVersion: number | null = null;
   let fetchedHeadRevisionId: string | null = null;
 
+  // 3. Merge primaryFileId BEFORE duplicateFileIds so the canonical file anchors state first.
   if (nextJournalFileId !== null) {
     try {
       const remote = await downloadDriveJournal(accessToken, nextJournalFileId, fetchImpl, signal);
@@ -136,6 +114,34 @@ export async function runDriveSyncCycle(
     mustUpload = true;
   }
 
+  const mergedDuplicateFileIds: string[] = [];
+  for (const dupId of journalFiles.duplicateFileIds) {
+    try {
+      const dupDownloaded = await downloadDriveJournal(accessToken, dupId, fetchImpl, signal);
+      const atomicDup = await db.mergeRemoteSnapshotAtomic(
+        dupDownloaded.snapshot,
+        dupDownloaded.serverDateIso,
+        initialMeta.lastSyncedAt,
+        initialMeta.lastSyncedLocalAt,
+      );
+      finalSnapshot = atomicDup.result.merged;
+      syncWriteSeq = atomicDup.writeSeq;
+      if (atomicDup.result.avatarDriveIdsReadyToTrash.length > 0) {
+        avatarIdsReadyToDelete = Array.from(
+          new Set([...avatarIdsReadyToDelete, ...atomicDup.result.avatarDriveIdsReadyToTrash]),
+        );
+      }
+      if (atomicDup.result.localChanged) {
+        remoteDataArrived = true;
+      }
+      mustUpload = true;
+      mergedDuplicateFileIds.push(dupId);
+    } catch {
+      // Preserve unreadable/failed duplicates untouched so no edits are permanently lost.
+    }
+  }
+
+  let hasUnuploadedReconciledChanges = false;
   if (mustUpload) {
     let uploadAttempt = 0;
     while (uploadAttempt <= MAX_REVISION_RECONCILE_RETRIES) {
@@ -148,6 +154,7 @@ export async function runDriveSyncCycle(
           fetchImpl,
           signal,
         );
+        hasUnuploadedReconciledChanges = false;
         nextJournalFileId = uploaded.fileId;
         const versionJumped =
           fetchedVersion !== null &&
@@ -176,6 +183,7 @@ export async function runDriveSyncCycle(
         finalSnapshot = reconciled.merged;
         syncWriteSeq = reconciled.writeSeq;
         remoteDataArrived = true;
+        hasUnuploadedReconciledChanges = true;
       } catch (error: unknown) {
         if (error instanceof DriveNotFoundError && nextJournalFileId !== null) {
           nextJournalFileId = null;
@@ -189,7 +197,7 @@ export async function runDriveSyncCycle(
   }
 
   for (const dupId of mergedDuplicateFileIds) {
-    await deleteAppDataFileBestEffort(accessToken, dupId, fetchImpl, signal);
+    await deleteAppDataFileConfirmed(accessToken, dupId, fetchImpl, signal);
   }
 
   const activeAvatarKeys = new Set(
@@ -197,7 +205,7 @@ export async function runDriveSyncCycle(
       .map((friend) => friend.avatarKey)
       .filter((key): key is string => key !== null),
   );
-  await db.gcUnreferencedAvatars(activeAvatarKeys);
+  await db.gcUnreferencedAvatars();
   if (remoteDataArrived) {
     onJournalMerged?.(activeAvatarKeys);
   }
@@ -216,20 +224,36 @@ export async function runDriveSyncCycle(
   }
 
   // Delete orphaned avatars past the 30-day grace window in appDataFolder.
+  const failedAvatarDeletes: string[] = [];
   for (const deleteId of avatarIdsReadyToDelete) {
-    await deleteAppDataFileBestEffort(accessToken, deleteId, fetchImpl, signal);
+    const confirmed = await deleteAppDataFileConfirmed(accessToken, deleteId, fetchImpl, signal);
+    if (!confirmed) {
+      failedAvatarDeletes.push(deleteId);
+    }
   }
+  const retryOrphanedAt = new Date(
+    Date.parse(serverDateIso) - AVATAR_DELETE_GRACE_MS,
+  ).toISOString();
+  const retainedPendingDeletes = [
+    ...(finalSnapshot.pendingAvatarDeletes ?? []),
+    // Already past grace: backdate so the next sync retries instead of waiting another 30 days.
+    ...failedAvatarDeletes.map((fileId) => ({ fileId, orphanedAt: retryOrphanedAt })),
+  ];
 
   const syncedAt = serverDateIso;
   const nextMissingIds = Array.from(new Set([...knownMissing, ...newlyMissingIds]));
-  const finalMeta = await db.clearDirtyIfSeqEquals(syncWriteSeq, {
+  const metaPatch = {
     folderId: APP_DATA_FOLDER_ID,
     avatarsFolderId: APP_DATA_FOLDER_ID,
     journalFileId: nextJournalFileId,
     lastSyncedAt: syncedAt,
     lastSyncedLocalAt: syncLocalIso,
     missingAvatarDriveIds: nextMissingIds,
-  });
+    pendingAvatarDeletes: retainedPendingDeletes,
+  };
+  const finalMeta = hasUnuploadedReconciledChanges
+    ? await db.updateSyncMeta({ ...metaPatch, dirty: true })
+    : await db.clearDirtyIfSeqEquals(syncWriteSeq, metaPatch);
 
   return {
     syncedAt,

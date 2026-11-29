@@ -1,6 +1,7 @@
 /**
- * @fileoverview Shared accessible dialog hook managing keyboard focus trapping,
- * focus restoration, Escape dismissal, and background body scroll locking.
+ * @fileoverview Shared accessible dialog hook managing an ordered modal stack,
+ * `inert` background isolation on `.app-root`, keyboard focus trapping, focus
+ * restoration, Escape dismissal, and body scroll locking.
  */
 
 'use client';
@@ -17,27 +18,53 @@ const FOCUSABLE_SELECTOR =
 export interface UseModalDialogOptions {
   isOpen: boolean;
   disabled?: boolean;
+  disableEscape?: boolean;
+  skipInitialFocus?: boolean;
   onClose: () => void;
   containerRef: RefObject<HTMLElement | null>;
   initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
-let activeDialogCount = 0;
+const modalStack: symbol[] = [];
 let savedBodyOverflow = '';
 
-function lockBodyScroll(): void {
-  if (activeDialogCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+function setAppRootInert(inert: boolean): void {
+  if (typeof document === 'undefined') {
+    return;
   }
-  activeDialogCount += 1;
+  const appRoot = document.querySelector('.app-root');
+  if (!(appRoot instanceof HTMLElement)) {
+    return;
+  }
+  if (inert) {
+    appRoot.setAttribute('inert', '');
+  } else {
+    appRoot.removeAttribute('inert');
+  }
 }
 
-function unlockBodyScroll(): void {
-  activeDialogCount = Math.max(0, activeDialogCount - 1);
-  if (activeDialogCount === 0) {
-    document.body.style.overflow = savedBodyOverflow;
+function pushModalToStack(token: symbol): void {
+  if (modalStack.length === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    setAppRootInert(true);
   }
+  modalStack.push(token);
+}
+
+function removeModalFromStack(token: symbol): void {
+  const index = modalStack.lastIndexOf(token);
+  if (index >= 0) {
+    modalStack.splice(index, 1);
+  }
+  if (modalStack.length === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+    setAppRootInert(false);
+  }
+}
+
+function isTopOfStack(token: symbol): boolean {
+  return modalStack.length > 0 && modalStack[modalStack.length - 1] === token;
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -70,44 +97,61 @@ function trapTabFocus(event: KeyboardEvent, container: HTMLElement): void {
   }
 }
 
-/** Enforces WCAG modal focus trapping, focus restore, Escape, and scroll lock. */
+/** Enforces WCAG modal stack focus trapping, `inert` background, focus restore, and Escape. */
 export function useModalDialog(options: UseModalDialogOptions): void {
-  const { isOpen, disabled = false, onClose, containerRef, initialFocusRef } = options;
+  const {
+    isOpen,
+    disabled = false,
+    disableEscape = false,
+    skipInitialFocus = false,
+    onClose,
+    containerRef,
+    initialFocusRef,
+  } = options;
   const onCloseRef = useRef<() => void>(onClose);
   const disabledRef = useRef<boolean>(disabled);
+  const disableEscapeRef = useRef<boolean>(disableEscape);
 
   useEffect(() => {
     onCloseRef.current = onClose;
     disabledRef.current = disabled;
-  }, [onClose, disabled]);
+    disableEscapeRef.current = disableEscape;
+  }, [onClose, disabled, disableEscape]);
 
   useEffect(() => {
     if (!isOpen) {
       return undefined;
     }
+    const token = Symbol('kith-modal');
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    lockBodyScroll();
+    pushModalToStack(token);
+
     const container = containerRef.current;
-    if (container !== null && !container.contains(document.activeElement)) {
+    if (!skipInitialFocus && container !== null && !container.contains(document.activeElement)) {
       const target = initialFocusRef?.current ?? getFocusableElements(container)[0] ?? container;
       target.focus();
     }
+
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !disabledRef.current) {
+      if (!isTopOfStack(token)) {
+        return;
+      }
+      if (event.key === 'Escape' && !disabledRef.current && !disableEscapeRef.current) {
         event.preventDefault();
         onCloseRef.current();
       } else if (event.key === 'Tab' && containerRef.current !== null) {
         trapTabFocus(event, containerRef.current);
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      unlockBodyScroll();
+      removeModalFromStack(token);
       if (previousFocus !== null && previousFocus.isConnected) {
         previousFocus.focus();
       }
     };
-  }, [isOpen, containerRef, initialFocusRef]);
+  }, [isOpen, skipInitialFocus, containerRef, initialFocusRef]);
 }

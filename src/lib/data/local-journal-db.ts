@@ -4,38 +4,43 @@
  */
 
 import {
+  idbPatchFriend,
+  idbPatchFriendAvatarDriveIds,
+  idbPatchNote,
+  idbPutFriend,
+  idbPutNote,
+} from '@/lib/data/local-journal-db-crud';
+import {
   idbClearAllStores,
   idbClearDirtyIfSeqEquals,
+  idbClearLocalTombstoneMetadata,
   idbGcUnreferencedAvatars,
   idbGetAvatarsByKeys,
+  idbPrepareAccountMerge,
   idbResetAvatarDriveLinks,
   idbUpdateSyncMeta,
-  toStoredMetaRow,
 } from '@/lib/data/local-journal-db-meta';
 import {
   idbDeleteFriendCascade,
   idbDeleteNote,
   idbMergeRemoteSnapshotAtomic,
-  writeSnapshotToTx,
+  idbReadSnapshotWithSeq,
+  idbReplaceSnapshot,
 } from '@/lib/data/local-journal-db-ops';
 import {
   AVATARS_STORE,
   DEFAULT_JOURNAL_DB_NAME,
-  FRIENDS_STORE,
   hasIndexedDbRuntime,
   idbRequest,
   idbTransactionComplete,
   META_KEY,
   META_STORE,
   normalizeSyncMeta,
-  NOTES_STORE,
   openJournalIdb,
-  TOMBSTONES_STORE,
 } from '@/lib/data/local-journal-idb';
-import type { StoredMetaRow, StoredTombstoneRow } from '@/lib/data/local-journal-idb';
+import type { StoredMetaRow } from '@/lib/data/local-journal-idb';
 import { MemoryJournalStore } from '@/lib/data/local-journal-memory';
 import type { JournalMergeResult } from '@/lib/drive/journal-merge';
-import { JOURNAL_SCHEMA_VERSION } from '@/lib/drive/journal-types';
 import type {
   JournalSnapshot,
   StoredAvatarRecord,
@@ -43,6 +48,10 @@ import type {
   SyncMetaRecord,
 } from '@/lib/drive/journal-types';
 import type { Note } from '@/lib/types';
+
+function isClosedDbError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'InvalidStateError';
+}
 
 /** Local-first persistence store backed by a singleton IndexedDB connection. */
 export class LocalJournalDb {
@@ -67,64 +76,50 @@ export class LocalJournalDb {
     return this.dbPromise;
   }
 
+  private async runIdb<T>(task: (db: IDBDatabase) => Promise<T>): Promise<T> {
+    try {
+      return await task(await this.getDatabase());
+    } catch (error: unknown) {
+      if (!isClosedDbError(error)) {
+        throw error;
+      }
+      this.dbPromise = null;
+      return task(await this.getDatabase());
+    }
+  }
+
+  /** Reads the full local journal snapshot alongside the current `localWriteSeq`. */
   async readSnapshotWithSeq(): Promise<{ snapshot: JournalSnapshot; writeSeq: number }> {
     if (this.memory !== null) {
       return this.memory.readSnapshotWithSeq();
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([FRIENDS_STORE, NOTES_STORE, TOMBSTONES_STORE, META_STORE], 'readonly');
-    const [friends, notes, rawTombstones, rawMeta] = await Promise.all([
-      idbRequest<StoredFriend[]>(tx.objectStore(FRIENDS_STORE).getAll()),
-      idbRequest<Note[]>(tx.objectStore(NOTES_STORE).getAll()),
-      idbRequest<StoredTombstoneRow[]>(tx.objectStore(TOMBSTONES_STORE).getAll()),
-      idbRequest<StoredMetaRow | undefined>(tx.objectStore(META_STORE).get(META_KEY)),
-    ]);
-    const meta = normalizeSyncMeta(rawMeta);
-    return {
-      snapshot: {
-        schemaVersion: JOURNAL_SCHEMA_VERSION,
-        friends,
-        notes,
-        tombstones: rawTombstones.map((row) => ({ id: row.id, kind: row.kind, deletedAt: row.deletedAt })),
-        tombstonePrunedBefore: meta.tombstonePrunedBefore,
-        pendingAvatarDeletes: meta.pendingAvatarDeletes,
-      },
-      writeSeq: meta.localWriteSeq,
-    };
+    return this.runIdb((db) => idbReadSnapshotWithSeq(db));
   }
 
+  /** Reads the full local journal snapshot. */
   async readSnapshot(): Promise<JournalSnapshot> {
     return (await this.readSnapshotWithSeq()).snapshot;
   }
 
+  /** Atomically replaces all friends, notes, and tombstones with `snapshot`. */
   async replaceSnapshot(snapshot: JournalSnapshot): Promise<void> {
     if (this.memory !== null) {
       this.memory.replaceSnapshot(snapshot);
       return;
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([FRIENDS_STORE, NOTES_STORE, TOMBSTONES_STORE, META_STORE], 'readwrite');
-    const meta = normalizeSyncMeta(
-      await idbRequest<StoredMetaRow | undefined>(tx.objectStore(META_STORE).get(META_KEY)),
-    );
-    writeSnapshotToTx(tx, snapshot, meta);
-    await idbTransactionComplete(tx);
+    await this.runIdb((db) => idbReplaceSnapshot(db, snapshot));
   }
 
+  /** Persists a friend record and bumps `localWriteSeq`. */
   async putFriend(friend: StoredFriend): Promise<void> {
     if (this.memory !== null) {
       this.memory.putFriend(friend);
       return;
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([FRIENDS_STORE, META_STORE], 'readwrite');
-    tx.objectStore(FRIENDS_STORE).put(friend);
-    const metaStore = tx.objectStore(META_STORE);
-    const meta = normalizeSyncMeta(await idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)));
-    metaStore.put(toStoredMetaRow({ ...meta, dirty: true, localWriteSeq: meta.localWriteSeq + 1 }));
-    await idbTransactionComplete(tx);
+    await this.runIdb((db) => idbPutFriend(db, friend));
   }
 
+  /** Atomically updates an existing friend record and bumps `localWriteSeq`. */
   async patchFriend(
     friendId: string,
     updater: (current: StoredFriend) => StoredFriend,
@@ -132,23 +127,10 @@ export class LocalJournalDb {
     if (this.memory !== null) {
       return this.memory.patchFriend(friendId, updater);
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([FRIENDS_STORE, META_STORE], 'readwrite');
-    const fStore = tx.objectStore(FRIENDS_STORE);
-    const current = await idbRequest<StoredFriend | undefined>(fStore.get(friendId));
-    if (current === undefined) {
-      tx.abort();
-      throw new Error('Friend not found.');
-    }
-    const updated = updater(current);
-    fStore.put(updated);
-    const metaStore = tx.objectStore(META_STORE);
-    const meta = normalizeSyncMeta(await idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)));
-    metaStore.put(toStoredMetaRow({ ...meta, dirty: true, localWriteSeq: meta.localWriteSeq + 1 }));
-    await idbTransactionComplete(tx);
-    return { previous: current, updated };
+    return this.runIdb((db) => idbPatchFriend(db, friendId, updater));
   }
 
+  /** Links uploaded Drive avatar file IDs onto matching local friends. */
   async patchFriendAvatarDriveIds(updates: ReadonlyMap<string, string>): Promise<boolean> {
     if (updates.size === 0) {
       return false;
@@ -156,85 +138,43 @@ export class LocalJournalDb {
     if (this.memory !== null) {
       return this.memory.patchFriendAvatarDriveIds(updates);
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([FRIENDS_STORE], 'readwrite');
-    const fStore = tx.objectStore(FRIENDS_STORE);
-    const allFriends = await idbRequest<StoredFriend[]>(fStore.getAll());
-    let changed = false;
-    for (const friend of allFriends) {
-      if (friend.avatarKey !== null && updates.has(friend.avatarKey)) {
-        const nextDriveId = updates.get(friend.avatarKey) ?? null;
-        if (friend.avatarDriveFileId !== nextDriveId) {
-          fStore.put({ ...friend, avatarDriveFileId: nextDriveId });
-          changed = true;
-        }
-      }
-    }
-    await idbTransactionComplete(tx);
-    return changed;
+    return this.runIdb((db) => idbPatchFriendAvatarDriveIds(db, updates));
   }
 
+  /** Atomically deletes a friend, cascades its notes, and records monotonic tombstones. */
   async deleteFriendCascade(friendId: string, deletedAt: string): Promise<StoredFriend | null> {
     if (this.memory !== null) {
       return this.memory.deleteFriendCascade(friendId, deletedAt);
     }
-    return idbDeleteFriendCascade(await this.getDatabase(), friendId, deletedAt);
+    return this.runIdb((db) => idbDeleteFriendCascade(db, friendId, deletedAt));
   }
 
+  /** Persists a note record and bumps `localWriteSeq`. */
   async putNote(note: Note, requireFriendExists: boolean = false): Promise<void> {
     if (this.memory !== null) {
       this.memory.putNote(note, requireFriendExists);
       return;
     }
-    const db = await this.getDatabase();
-    const stores = requireFriendExists
-      ? [FRIENDS_STORE, NOTES_STORE, META_STORE]
-      : [NOTES_STORE, META_STORE];
-    const tx = db.transaction(stores, 'readwrite');
-    if (requireFriendExists) {
-      const friend = await idbRequest<StoredFriend | undefined>(
-        tx.objectStore(FRIENDS_STORE).get(note.friendId),
-      );
-      if (friend === undefined) {
-        tx.abort();
-        throw new Error('Friend not found.');
-      }
-    }
-    tx.objectStore(NOTES_STORE).put(note);
-    const metaStore = tx.objectStore(META_STORE);
-    const meta = normalizeSyncMeta(await idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)));
-    metaStore.put(toStoredMetaRow({ ...meta, dirty: true, localWriteSeq: meta.localWriteSeq + 1 }));
-    await idbTransactionComplete(tx);
+    await this.runIdb((db) => idbPutNote(db, note, requireFriendExists));
   }
 
+  /** Atomically updates an existing note record and bumps `localWriteSeq`. */
   async patchNote(noteId: string, updater: (current: Note) => Note): Promise<Note> {
     if (this.memory !== null) {
       return this.memory.patchNote(noteId, updater);
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction([NOTES_STORE, META_STORE], 'readwrite');
-    const nStore = tx.objectStore(NOTES_STORE);
-    const current = await idbRequest<Note | undefined>(nStore.get(noteId));
-    if (current === undefined) {
-      tx.abort();
-      throw new Error('Note not found.');
-    }
-    const updated = updater(current);
-    nStore.put(updated);
-    const metaStore = tx.objectStore(META_STORE);
-    const meta = normalizeSyncMeta(await idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)));
-    metaStore.put(toStoredMetaRow({ ...meta, dirty: true, localWriteSeq: meta.localWriteSeq + 1 }));
-    await idbTransactionComplete(tx);
-    return updated;
+    return this.runIdb((db) => idbPatchNote(db, noteId, updater));
   }
 
+  /** Atomically deletes a note and records a monotonic tombstone. */
   async deleteNote(noteId: string, deletedAt: string): Promise<Note | null> {
     if (this.memory !== null) {
       return this.memory.deleteNote(noteId, deletedAt);
     }
-    return idbDeleteNote(await this.getDatabase(), noteId, deletedAt);
+    return this.runIdb((db) => idbDeleteNote(db, noteId, deletedAt));
   }
 
+  /** Atomically reads local state, merges `remote`, and commits in one transaction. */
   async mergeRemoteSnapshotAtomic(
     remote: JournalSnapshot,
     nowIso: string,
@@ -244,98 +184,109 @@ export class LocalJournalDb {
     if (this.memory !== null) {
       return this.memory.mergeRemoteSnapshotAtomic(remote, nowIso, lastSyncedAt, lastSyncedLocalAt);
     }
-    return idbMergeRemoteSnapshotAtomic(
-      await this.getDatabase(),
-      remote,
-      nowIso,
-      lastSyncedAt,
-      lastSyncedLocalAt,
+    return this.runIdb((db) =>
+      idbMergeRemoteSnapshotAtomic(db, remote, nowIso, lastSyncedAt, lastSyncedLocalAt),
     );
   }
 
+  /** Clears Drive avatar file IDs and marks cached avatars dirty for re-upload. */
   async resetAvatarDriveLinks(): Promise<void> {
     if (this.memory !== null) {
       this.memory.resetAvatarDriveLinks();
       return;
     }
-    await idbResetAvatarDriveLinks(await this.getDatabase());
+    await this.runIdb((db) => idbResetAvatarDriveLinks(db));
   }
 
+  /** Persists a local avatar binary record. */
   async putAvatar(record: StoredAvatarRecord): Promise<void> {
     if (this.memory !== null) {
       this.memory.putAvatar(record);
       return;
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction(AVATARS_STORE, 'readwrite');
-    tx.objectStore(AVATARS_STORE).put(record);
-    await idbTransactionComplete(tx);
+    await this.runIdb(async (db) => {
+      const tx = db.transaction(AVATARS_STORE, 'readwrite');
+      tx.objectStore(AVATARS_STORE).put(record);
+      await idbTransactionComplete(tx);
+    });
   }
 
+  /** Reads a single cached avatar record by key. */
   async getAvatar(key: string): Promise<StoredAvatarRecord | null> {
     if (this.memory !== null) {
       return this.memory.getAvatar(key);
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction(AVATARS_STORE, 'readonly');
-    return (await idbRequest<StoredAvatarRecord | undefined>(tx.objectStore(AVATARS_STORE).get(key))) ?? null;
+    return this.runIdb(async (db) => {
+      const tx = db.transaction(AVATARS_STORE, 'readonly');
+      return (await idbRequest<StoredAvatarRecord | undefined>(tx.objectStore(AVATARS_STORE).get(key))) ?? null;
+    });
   }
 
-  async getAvatarsByKeys(keys: readonly string[]): Promise<Map<string, StoredAvatarRecord>> {
+  /** Batch-reads cached avatar records in one `readonly` transaction. */
+  async getAvatarsByKeys(keys: ReadonlyArray<string>): Promise<Map<string, StoredAvatarRecord>> {
     if (keys.length === 0) {
       return new Map();
     }
     if (this.memory !== null) {
       return this.memory.getAvatarsByKeys(keys);
     }
-    return idbGetAvatarsByKeys(await this.getDatabase(), keys);
+    return this.runIdb((db) => idbGetAvatarsByKeys(db, keys));
   }
 
+  /** Lists all cached avatar records. */
   async listAvatars(): Promise<StoredAvatarRecord[]> {
     if (this.memory !== null) {
       return this.memory.listAvatars();
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction(AVATARS_STORE, 'readonly');
-    return idbRequest<StoredAvatarRecord[]>(tx.objectStore(AVATARS_STORE).getAll());
+    return this.runIdb(async (db) => {
+      const tx = db.transaction(AVATARS_STORE, 'readonly');
+      return idbRequest<StoredAvatarRecord[]>(tx.objectStore(AVATARS_STORE).getAll());
+    });
   }
 
+  /** Deletes a cached avatar record by key. */
   async deleteAvatar(key: string): Promise<void> {
     if (this.memory !== null) {
       this.memory.deleteAvatar(key);
       return;
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction(AVATARS_STORE, 'readwrite');
-    tx.objectStore(AVATARS_STORE).delete(key);
-    await idbTransactionComplete(tx);
+    await this.runIdb(async (db) => {
+      const tx = db.transaction(AVATARS_STORE, 'readwrite');
+      tx.objectStore(AVATARS_STORE).delete(key);
+      await idbTransactionComplete(tx);
+    });
   }
 
-  async gcUnreferencedAvatars(referencedKeys: ReadonlySet<string>): Promise<string[]> {
+  /** Atomically garbage-collects unreferenced avatar blobs against live friends. */
+  async gcUnreferencedAvatars(nowMs: number = Date.now()): Promise<string[]> {
     if (this.memory !== null) {
-      return this.memory.gcUnreferencedAvatars(referencedKeys);
+      return this.memory.gcUnreferencedAvatars(nowMs);
     }
-    return idbGcUnreferencedAvatars(await this.getDatabase(), referencedKeys);
+    return this.runIdb((db) => idbGcUnreferencedAvatars(db, nowMs));
   }
 
+  /** Reads normalized Google Drive sync metadata. */
   async getSyncMeta(): Promise<SyncMetaRecord> {
     if (this.memory !== null) {
       return this.memory.getSyncMeta();
     }
-    const db = await this.getDatabase();
-    const tx = db.transaction(META_STORE, 'readonly');
-    return normalizeSyncMeta(
-      await idbRequest<StoredMetaRow | undefined>(tx.objectStore(META_STORE).get(META_KEY)),
-    );
+    return this.runIdb(async (db) => {
+      const tx = db.transaction(META_STORE, 'readonly');
+      return normalizeSyncMeta(
+        await idbRequest<StoredMetaRow | undefined>(tx.objectStore(META_STORE).get(META_KEY)),
+      );
+    });
   }
 
+  /** Atomically patches Google Drive sync metadata. */
   async updateSyncMeta(patch: Partial<SyncMetaRecord>): Promise<SyncMetaRecord> {
     if (this.memory !== null) {
       return this.memory.updateSyncMeta(patch);
     }
-    return idbUpdateSyncMeta(await this.getDatabase(), patch);
+    return this.runIdb((db) => idbUpdateSyncMeta(db, patch));
   }
 
+  /** Clears `dirty` only if `localWriteSeq` matches `expectedSeq`. */
   async clearDirtyIfSeqEquals(
     expectedSeq: number,
     patch: Partial<SyncMetaRecord>,
@@ -343,14 +294,33 @@ export class LocalJournalDb {
     if (this.memory !== null) {
       return this.memory.clearDirtyIfSeqEquals(expectedSeq, patch);
     }
-    return idbClearDirtyIfSeqEquals(await this.getDatabase(), expectedSeq, patch);
+    return this.runIdb((db) => idbClearDirtyIfSeqEquals(db, expectedSeq, patch));
   }
 
+  /** Clears prior-account tombstones and orphan metadata. */
+  async clearLocalTombstoneMetadata(): Promise<void> {
+    if (this.memory !== null) {
+      this.memory.clearLocalTombstoneMetadata();
+      return;
+    }
+    await this.runIdb((db) => idbClearLocalTombstoneMetadata(db));
+  }
+
+  /** Prepares local records for merging into a different Google Drive account. */
+  async prepareAccountMerge(): Promise<void> {
+    if (this.memory !== null) {
+      this.memory.prepareAccountMerge();
+      return;
+    }
+    await this.runIdb((db) => idbPrepareAccountMerge(db));
+  }
+
+  /** Atomically wipes all local journal data and sync metadata. */
   async clearAllJournalData(): Promise<void> {
     if (this.memory !== null) {
       this.memory.clearAllJournalData();
       return;
     }
-    await idbClearAllStores(await this.getDatabase());
+    await this.runIdb((db) => idbClearAllStores(db));
   }
 }

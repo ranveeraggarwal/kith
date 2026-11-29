@@ -8,7 +8,6 @@
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import { StorageUnavailableError } from '@/lib/data/local-journal-idb';
 import {
-  bindWindowNetworkListeners,
   KithSyncBroadcaster,
   withDriveSyncLock,
 } from '@/lib/drive/cross-tab';
@@ -17,25 +16,24 @@ import {
   applyAccountConflictStrategy,
   applyLocalDisconnectCleanup,
   classifySyncError,
-  detectLocalAccountConflict,
-  fetchDriveSessionStatus,
   postDriveDisconnect,
-  requestDriveAccessToken,
 } from '@/lib/drive/drive-auth-client';
-import { DriveUnauthorizedError } from '@/lib/drive/drive-http';
-import { quarantineCorruptedJournal } from '@/lib/drive/drive-media-api';
 import { runDriveSyncCycle } from '@/lib/drive/drive-sync-cycle';
+import {
+  acquireDriveToken,
+  applyCrossTabEvent,
+  bindDriveSyncNetworkListeners,
+  isNavigatorOffline,
+  quarantineAllJournalFiles,
+  refreshDriveSessionPatch,
+  withRefreshedDriveToken,
+} from '@/lib/drive/drive-sync-session';
+import type { CachedDriveToken } from '@/lib/drive/drive-sync-session';
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
 
 const SYNC_DEBOUNCE_MS = 1500;
 const FOCUS_SYNC_COOLDOWN_MS = 15_000;
 const RETRY_SYNC_DELAY_MS = 15_000;
-
-interface TokenState {
-  accessToken: string;
-  expiresAt: number;
-  email: string;
-}
 
 type SyncListener = () => void;
 type RemoteChangeListener = (activeAvatarKeys?: ReadonlySet<string>) => void;
@@ -53,16 +51,12 @@ const INITIAL_SYNC_STATE: SyncStateSnapshot = {
   storageWarning: null,
 };
 
-function isNavigatorOffline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false;
-}
-
 /** Manages Google Drive connection state, cross-tab locks, and conflict-free journal sync. */
 export class DriveSyncManager {
   private readonly db: LocalJournalDb;
   private readonly fetchImpl: typeof fetch;
   private snapshot: SyncStateSnapshot = { ...INITIAL_SYNC_STATE };
-  private token: TokenState | null = null;
+  private token: CachedDriveToken | null = null;
   private listenersAttached = false;
   private sessionChecked = false;
   private isSyncing = false;
@@ -71,7 +65,6 @@ export class DriveSyncManager {
   private activeAbortController: AbortController | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastFocusSyncMs = 0;
   private broadcaster: KithSyncBroadcaster | null = null;
   private readonly listeners = new Set<SyncListener>();
   private readonly remoteListeners = new Set<RemoteChangeListener>();
@@ -81,6 +74,7 @@ export class DriveSyncManager {
     this.fetchImpl = fetchImpl;
   }
 
+  /** Subscribes to `SyncStateSnapshot` state changes and returns an unsubscribe callback. */
   subscribe(listener: SyncListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -88,6 +82,7 @@ export class DriveSyncManager {
     };
   }
 
+  /** Subscribes to remote or cross-tab journal updates and returns an unsubscribe callback. */
   onRemoteDataUpdated(listener: RemoteChangeListener): () => void {
     this.remoteListeners.add(listener);
     return () => {
@@ -95,10 +90,12 @@ export class DriveSyncManager {
     };
   }
 
+  /** Returns the current immutable `SyncStateSnapshot`. */
   getSnapshot(): SyncStateSnapshot {
     return this.snapshot;
   }
 
+  /** Initializes local sync metadata, network listeners, and online session status. */
   async initialize(): Promise<void> {
     if (!this.listenersAttached) {
       this.listenersAttached = true;
@@ -121,58 +118,20 @@ export class DriveSyncManager {
         this.updateSnapshot({ storageWarning: error.message });
       }
     }
-    if (!this.sessionChecked) {
+    if (!this.sessionChecked && !isNavigatorOffline()) {
       await this.refreshSessionStatus();
     }
   }
 
   private async refreshSessionStatus(): Promise<void> {
     try {
-      const data = await fetchDriveSessionStatus(this.fetchImpl);
-      if (data === null) {
+      const result = await refreshDriveSessionPatch(this.db, this.fetchImpl, isNavigatorOffline());
+      if (result === null) {
         return;
       }
       this.sessionChecked = true;
-      const meta = await this.db.getSyncMeta().catch(() => null);
-      await this.db
-        .updateSyncMeta({ lastKnownConfigured: data.configured, lastKnownConnected: data.connected })
-        .catch(() => undefined);
-
-      if (data.connected && data.email !== null && data.sub !== null && meta !== null) {
-        const conflict = await detectLocalAccountConflict(
-          this.db,
-          meta.lastAccountSub,
-          meta.lastAccountEmail,
-          data.sub,
-          data.email,
-        );
-        if (conflict !== null) {
-          this.updateSnapshot({
-            configured: true,
-            connected: true,
-            email: data.email,
-            sub: data.sub,
-            status: 'account-conflict',
-            errorMessage: null,
-            accountConflict: conflict,
-          });
-          return;
-        }
-        await this.db
-          .updateSyncMeta({ lastAccountSub: data.sub, lastAccountEmail: data.email })
-          .catch(() => undefined);
-      }
-
-      this.updateSnapshot({
-        configured: data.configured,
-        connected: data.connected,
-        email: data.email,
-        sub: data.sub,
-        accountConflict: null,
-        status: data.connected ? (isNavigatorOffline() ? 'offline' : 'synced') : 'local',
-        errorMessage: null,
-      });
-      if (data.connected && !isNavigatorOffline()) {
+      this.updateSnapshot(result.patch);
+      if (result.shouldSync) {
         await this.syncNow();
       }
     } catch {
@@ -182,6 +141,7 @@ export class DriveSyncManager {
     }
   }
 
+  /** Resolves an account conflict by merging local data or replacing it from Drive. */
   async resolveAccountConflict(strategy: 'merge' | 'replace-local'): Promise<void> {
     const conflict = this.snapshot.accountConflict;
     if (conflict === null) {
@@ -196,6 +156,7 @@ export class DriveSyncManager {
     await this.syncNow();
   }
 
+  /** Schedules a debounced Drive sync after a local mutation. */
   scheduleSync(): void {
     this.broadcaster?.post({ type: 'journal-changed' });
     this.updateSnapshot({ hasPendingChanges: true });
@@ -215,6 +176,13 @@ export class DriveSyncManager {
     }, SYNC_DEBOUNCE_MS);
   }
 
+  /** Notifies UI listeners and other tabs after a local JSON backup import. */
+  notifyLocalImport(activeAvatarKeys: string[]): void {
+    this.notifyRemoteListeners(new Set(activeAvatarKeys));
+    this.scheduleSync();
+  }
+
+  /** Runs an immediate bidirectional Drive sync cycle inside the cross-tab Web Lock. */
   async syncNow(): Promise<void> {
     if (!this.snapshot.connected || this.snapshot.accountConflict !== null) {
       return;
@@ -241,17 +209,10 @@ export class DriveSyncManager {
         if (epoch !== this.connectionEpoch || controller.signal.aborted) {
           return;
         }
-        try {
-          const token = await this.acquireAccessToken(false, controller.signal);
-          await this.executeAndNotify(token, epoch, controller.signal);
-        } catch (error: unknown) {
-          if (error instanceof DriveUnauthorizedError && epoch === this.connectionEpoch) {
-            const fresh = await this.acquireAccessToken(true, controller.signal);
-            await this.executeAndNotify(fresh, epoch, controller.signal);
-          } else {
-            throw error;
-          }
-        }
+        await withRefreshedDriveToken(
+          (forceRefresh) => this.acquireAccessToken(forceRefresh, controller.signal),
+          (token) => this.executeAndNotify(token, epoch, controller.signal),
+        );
       });
     } catch (error: unknown) {
       if (epoch === this.connectionEpoch) {
@@ -269,20 +230,38 @@ export class DriveSyncManager {
     }
   }
 
+  /**
+   * Merges readable remote `journal.json` files, quarantines corrupted ones,
+   * and re-uploads local state.
+   */
   async recoverCorruptedJournal(): Promise<void> {
     if (!this.snapshot.connected) {
       return;
     }
-    const meta = await this.db.getSyncMeta();
-    const token = await this.acquireAccessToken(false);
-    if (meta.journalFileId !== null) {
-      await quarantineCorruptedJournal(token, meta.journalFileId, this.fetchImpl);
+    const epoch = this.connectionEpoch;
+    const mergedActiveKeys = await withDriveSyncLock(async () => {
+      if (epoch !== this.connectionEpoch) {
+        return null;
+      }
+      const meta = await this.db.getSyncMeta();
+      const merged = await withRefreshedDriveToken(
+        (forceRefresh) => this.acquireAccessToken(forceRefresh),
+        (token) => quarantineAllJournalFiles(this.db, token, meta.journalFileId, this.fetchImpl),
+      );
+      await this.db.updateSyncMeta({ journalFileId: null, dirty: true });
+      return merged;
+    });
+    if (epoch !== this.connectionEpoch) {
+      return;
     }
-    await this.db.updateSyncMeta({ journalFileId: null, dirty: true });
+    if (mergedActiveKeys !== null) {
+      this.notifyRemoteListeners(mergedActiveKeys);
+    }
     this.updateSnapshot({ status: 'synced', errorMessage: null });
     await this.syncNow();
   }
 
+  /** Disconnects Google Drive, revokes the session cookie, and optionally wipes local data. */
   async disconnectDrive(options: { wipeLocal?: boolean } = {}): Promise<void> {
     this.connectionEpoch += 1;
     this.activeAbortController?.abort();
@@ -311,7 +290,7 @@ export class DriveSyncManager {
       accountConflict: null,
       hasPendingChanges: wipeLocal ? false : this.snapshot.hasPendingChanges,
     });
-    this.broadcaster?.post({ type: 'drive-disconnected' });
+    this.broadcaster?.post({ type: 'drive-disconnected', wipedLocal: wipeLocal });
   }
 
   private async executeAndNotify(accessToken: string, epoch: number, signal: AbortSignal): Promise<void> {
@@ -334,30 +313,35 @@ export class DriveSyncManager {
     });
     if (result.remoteDataArrived) {
       this.notifyRemoteListeners(result.activeAvatarKeys);
-      this.broadcaster?.post({ type: 'sync-completed', lastSyncedAt: result.syncedAt });
     }
+    this.broadcaster?.post({
+      type: 'sync-completed',
+      lastSyncedAt: result.syncedAt,
+      stillDirty: result.stillDirty,
+      remoteDataArrived: result.remoteDataArrived,
+      activeAvatarKeys: Array.from(result.activeAvatarKeys),
+    });
     if (result.stillDirty) {
       this.resyncRequested = true;
     }
   }
 
   private async acquireAccessToken(forceRefresh: boolean, signal?: AbortSignal): Promise<string> {
-    if (!forceRefresh && this.token !== null && this.token.expiresAt - Date.now() > 60_000) {
-      return this.token.accessToken;
-    }
-    const result = await requestDriveAccessToken(this.fetchImpl, forceRefresh, this.snapshot.email ?? '', signal);
-    if (result.kind !== 'ok') {
+    const outcome = await acquireDriveToken(
+      this.db,
+      this.fetchImpl,
+      this.token,
+      this.snapshot.email ?? '',
+      forceRefresh,
+      signal,
+    );
+    if (outcome.token === null) {
       this.token = null;
-      if (result.kind === 'reauth-required') {
-        await this.db.updateSyncMeta({ lastKnownConnected: false }).catch(() => undefined);
-        this.updateSnapshot({ connected: false, status: 'reauth-required', errorMessage: 'Google Drive session expired. Please reconnect.' });
-      } else {
-        this.updateSnapshot({ connected: false, email: null, sub: null, status: 'local', errorMessage: null });
-      }
+      this.updateSnapshot(outcome.authFailurePatch);
       throw new Error('Google Drive authorization required.');
     }
-    this.token = { accessToken: result.accessToken, expiresAt: result.expiresAt, email: result.email };
-    return result.accessToken;
+    this.token = outcome.token;
+    return outcome.token.accessToken;
   }
 
   private handleSyncError(error: unknown): void {
@@ -385,45 +369,31 @@ export class DriveSyncManager {
   }
 
   private handleCrossTabEvent(event: CrossTabEvent): void {
-    if (event.type === 'drive-disconnected') {
-      this.connectionEpoch += 1;
-      this.activeAbortController?.abort();
-      this.token = null;
-      this.updateSnapshot({ connected: false, email: null, sub: null, status: 'local', accountConflict: null, errorMessage: null });
-    } else if (event.type === 'sync-completed') {
-      this.updateSnapshot({ lastSyncedAt: event.lastSyncedAt, hasPendingChanges: false });
-    }
-    this.notifyRemoteListeners();
+    const activeKeys = applyCrossTabEvent(
+      event,
+      () => {
+        this.connectionEpoch += 1;
+        this.activeAbortController?.abort();
+        this.token = null;
+      },
+      (patch) => this.updateSnapshot(patch),
+    );
+    this.notifyRemoteListeners(activeKeys);
   }
 
   private attachWindowAndTabListeners(): void {
     this.broadcaster = new KithSyncBroadcaster((event) => this.handleCrossTabEvent(event));
-    bindWindowNetworkListeners({
-      onOnline: () => {
-        if (!this.sessionChecked) {
-          void this.refreshSessionStatus();
-        } else if (this.snapshot.connected) {
-          void this.syncNow();
-        }
+    bindDriveSyncNetworkListeners({
+      isSessionChecked: () => this.sessionChecked,
+      isConnected: () => this.snapshot.connected,
+      refreshSession: () => {
+        void this.refreshSessionStatus();
       },
-      onOffline: () => {
-        if (this.snapshot.connected) {
-          this.updateSnapshot({ status: 'offline' });
-        }
+      syncNow: () => {
+        void this.syncNow();
       },
-      onFocus: () => {
-        const now = Date.now();
-        if (!this.sessionChecked && !isNavigatorOffline()) {
-          void this.refreshSessionStatus();
-        } else if (
-          this.snapshot.connected &&
-          !isNavigatorOffline() &&
-          now - this.lastFocusSyncMs > FOCUS_SYNC_COOLDOWN_MS
-        ) {
-          this.lastFocusSyncMs = now;
-          void this.syncNow();
-        }
-      },
+      markOffline: () => this.updateSnapshot({ status: 'offline' }),
+      focusCooldownMs: FOCUS_SYNC_COOLDOWN_MS,
     });
   }
 

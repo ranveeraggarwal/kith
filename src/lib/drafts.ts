@@ -234,6 +234,35 @@ export function clearFriendNoteDrafts(
   removeKeysByPrefix(`${DRAFT_KEY_PREFIX}${friendId}:`, storage);
 }
 
+const draftWipeListeners = new Set<() => void>();
+
+/**
+ * Notifies all active `useNoteDraft` subscribers that drafts were wiped
+ * (e.g. on disconnect/account switch) so they suppress pending flush writes.
+ */
+export function notifyNoteDraftsWiped(): void {
+  for (const listener of draftWipeListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors during teardown.
+    }
+  }
+}
+
+/**
+ * Subscribes to global note draft wipe events and returns an unsubscribe callback.
+ *
+ * @param listener Callback invoked when all note drafts are wiped.
+ * @returns Cleanup function to unsubscribe.
+ */
+export function subscribeNoteDraftWipe(listener: () => void): () => void {
+  draftWipeListeners.add(listener);
+  return () => {
+    draftWipeListeners.delete(listener);
+  };
+}
+
 /**
  * Removes all persisted Kith note drafts across every friend (e.g. on sign-out).
  *
@@ -241,4 +270,5 @@ export function clearFriendNoteDrafts(
  */
 export function clearAllNoteDrafts(storage?: Storage): void {
   removeKeysByPrefix(DRAFT_KEY_PREFIX, storage);
+  notifyNoteDraftsWiped();
 }

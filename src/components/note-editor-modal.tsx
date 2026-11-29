@@ -9,6 +9,7 @@
 import { X } from 'lucide-react';
 import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { RichTextEditor } from '@/components/rich-text-editor';
 import { isValidIsoDate } from '@/lib/dates';
@@ -63,7 +64,13 @@ function NoteEditorForm(
     onClose();
   }
 
-  useModalDialog({ isOpen: true, disabled: isSaving, onClose: handleRequestClose, containerRef: sheetRef });
+  useModalDialog({
+    isOpen: true,
+    disabled: isSaving,
+    skipInitialFocus: true,
+    onClose: handleRequestClose,
+    containerRef: sheetRef,
+  });
 
   async function submitNote(): Promise<void> {
     if (isSubmittingRef.current || isSaving) {
@@ -234,15 +241,16 @@ function NoteEditorForm(
 
 /** Renders the rich-text note editor modal with date picker, meetup toggle, and draft recovery. */
 export function NoteEditorModal(props: NoteEditorModalProps): ReactElement | null {
-  if (!props.isOpen) {
+  if (!props.isOpen || typeof document === 'undefined') {
     return null;
   }
   const initialNote = props.initialNote ?? null;
-  return (
+  return createPortal(
     <NoteEditorForm
       key={`${props.friendId}:${initialNote?.id ?? 'new'}`}
       {...props}
       initialNote={initialNote}
-    />
+    />,
+    document.body,
   );
 }

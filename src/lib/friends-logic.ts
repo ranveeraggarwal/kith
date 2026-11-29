@@ -82,14 +82,11 @@ function groupNotesByFriendId(notes: readonly Note[]): Map<string, Note[]> {
   return grouped;
 }
 
-function matchesFriendProfile(friend: FriendWithStats, normalizedQuery: string): boolean {
+function matchesFriendName(friend: FriendWithStats, normalizedQuery: string): boolean {
   const first = normalizeSearchText(friend.firstName);
   const tag = normalizeSearchText(friend.lastNameOrTag ?? '');
   const combinedName = tag.length > 0 ? `${first} ${tag}` : first;
-  if (combinedName.includes(normalizedQuery)) {
-    return true;
-  }
-  return normalizeSearchText(friend.pinnedContext).includes(normalizedQuery);
+  return combinedName.includes(normalizedQuery);
 }
 
 function findNewestMatchingNote(friendNotes: readonly Note[], normalizedQuery: string): Note | null {
@@ -118,16 +115,23 @@ export function findSearchMatchBounds(text: string, normalizedQuery: string): { 
   const foldedEnd = foldedStart + normalizedQuery.length;
   let origStart = -1;
   let cursor = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const step = foldSearchChars(text[i]).length;
+  let utf16Index = 0;
+  for (const ch of text) {
+    const step = foldSearchChars(ch).length;
     if (origStart === -1 && step > 0 && cursor + step > foldedStart) {
-      origStart = i;
+      origStart = utf16Index;
     }
     cursor += step;
+    utf16Index += ch.length;
     if (cursor >= foldedEnd && origStart !== -1) {
-      let origEnd = i + 1;
-      while (origEnd < text.length && foldSearchChars(text[origEnd]).length === 0) {
-        origEnd += 1;
+      let origEnd = utf16Index;
+      while (origEnd < text.length) {
+        const nextCp = text.codePointAt(origEnd);
+        const nextCh = nextCp !== undefined ? String.fromCodePoint(nextCp) : '';
+        if (nextCh.length === 0 || foldSearchChars(nextCh).length > 0) {
+          break;
+        }
+        origEnd += nextCh.length;
       }
       return { start: origStart, end: origEnd };
     }
@@ -178,7 +182,14 @@ export function computeFriendStats(friend: Friend, friendNotes: readonly Note[],
     }
   }
   const daysSinceMet = lastMetDate !== null ? daysBetweenLocalDates(lastMetDate, todayIso) : null;
-  return { ...friend, noteCount, lastMetDate, daysSinceMet, matchedSnippet: null };
+  return {
+    ...friend,
+    noteCount,
+    lastMetDate,
+    daysSinceMet,
+    matchedSnippet: null,
+    matchedSnippetSource: null,
+  };
 }
 
 /** Enriches a list of friends with computed meetup recency and note counts. */
@@ -217,18 +228,36 @@ export function sortFriends(friends: readonly FriendWithStats[], mode: SortMode)
 export function filterFriends(friends: readonly FriendWithStats[], notes: readonly Note[], query: string): FriendWithStats[] {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) {
-    return friends.map((friend: FriendWithStats): FriendWithStats => ({ ...friend, matchedSnippet: null }));
+    return friends.map(
+      (friend: FriendWithStats): FriendWithStats => ({
+        ...friend,
+        matchedSnippet: null,
+        matchedSnippetSource: null,
+      }),
+    );
   }
   const notesByFriend = groupNotesByFriendId(notes);
   const results: FriendWithStats[] = [];
   for (const friend of friends) {
-    if (matchesFriendProfile(friend, normalizedQuery)) {
-      results.push({ ...friend, matchedSnippet: null });
+    if (matchesFriendName(friend, normalizedQuery)) {
+      results.push({ ...friend, matchedSnippet: null, matchedSnippetSource: null });
+      continue;
+    }
+    if (normalizeSearchText(friend.pinnedContext).includes(normalizedQuery)) {
+      results.push({
+        ...friend,
+        matchedSnippet: `Pinned: ${extractMatchedSnippet(friend.pinnedContext, normalizedQuery)}`,
+        matchedSnippetSource: 'pinned',
+      });
       continue;
     }
     const matchedNote = findNewestMatchingNote(notesByFriend.get(friend.id) ?? [], normalizedQuery);
     if (matchedNote !== null) {
-      results.push({ ...friend, matchedSnippet: extractMatchedSnippet(matchedNote.contentText, normalizedQuery) });
+      results.push({
+        ...friend,
+        matchedSnippet: extractMatchedSnippet(matchedNote.contentText, normalizedQuery),
+        matchedSnippetSource: 'note',
+      });
     }
   }
   return results;

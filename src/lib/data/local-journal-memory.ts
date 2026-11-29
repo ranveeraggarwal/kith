@@ -4,7 +4,7 @@
  * IndexedDB via `LocalJournalDb` and fail loudly on storage errors.
  */
 
-import { DEFAULT_SYNC_META } from '@/lib/data/local-journal-idb';
+import { DEFAULT_SYNC_META, STAGED_AVATAR_GRACE_MS } from '@/lib/data/local-journal-idb';
 import { mergeJournalSnapshots } from '@/lib/drive/journal-merge';
 import type { JournalMergeResult } from '@/lib/drive/journal-merge';
 import { JOURNAL_SCHEMA_VERSION } from '@/lib/drive/journal-types';
@@ -98,13 +98,32 @@ export class MemoryJournalStore {
     if (target === null) {
       return null;
     }
-    this.friends.delete(friendId);
-    this.tombstones.set(`friend:${friendId}`, { id: friendId, kind: 'friend', deletedAt });
-    for (const [noteId, note] of this.notes.entries()) {
-      if (note.friendId === friendId) {
-        this.notes.delete(noteId);
-        this.tombstones.set(`note:${noteId}`, { id: noteId, kind: 'note', deletedAt });
+    const cascaded = Array.from(this.notes.values()).filter((note) => note.friendId === friendId);
+    const observed = [
+      target.createdAt,
+      target.updatedAt,
+      target.restoredAt,
+      this.meta.lastSyncedLocalAt,
+      ...cascaded.flatMap((note) => [note.createdAt, note.updatedAt]),
+    ];
+    let effectiveMs = Date.parse(deletedAt);
+    for (const iso of observed) {
+      if (typeof iso === 'string') {
+        const ms = Date.parse(iso);
+        if (Number.isFinite(ms) && (!Number.isFinite(effectiveMs) || ms >= effectiveMs)) {
+          effectiveMs = ms + 1;
+        }
       }
+    }
+    const effectiveDeletedAt = Number.isFinite(effectiveMs)
+      ? new Date(effectiveMs).toISOString()
+      : deletedAt;
+
+    this.friends.delete(friendId);
+    this.tombstones.set(`friend:${friendId}`, { id: friendId, kind: 'friend', deletedAt: effectiveDeletedAt });
+    for (const note of cascaded) {
+      this.notes.delete(note.id);
+      this.tombstones.set(`note:${note.id}`, { id: note.id, kind: 'note', deletedAt: effectiveDeletedAt });
     }
     this.meta = { ...this.meta, dirty: true, localWriteSeq: this.meta.localWriteSeq + 1 };
     return target;
@@ -134,8 +153,21 @@ export class MemoryJournalStore {
     if (target === null) {
       return null;
     }
+    let effectiveMs = Date.parse(deletedAt);
+    for (const iso of [target.createdAt, target.updatedAt, this.meta.lastSyncedLocalAt]) {
+      if (typeof iso === 'string') {
+        const ms = Date.parse(iso);
+        if (Number.isFinite(ms) && (!Number.isFinite(effectiveMs) || ms >= effectiveMs)) {
+          effectiveMs = ms + 1;
+        }
+      }
+    }
+    const effectiveDeletedAt = Number.isFinite(effectiveMs)
+      ? new Date(effectiveMs).toISOString()
+      : deletedAt;
+
     this.notes.delete(noteId);
-    this.tombstones.set(`note:${noteId}`, { id: noteId, kind: 'note', deletedAt });
+    this.tombstones.set(`note:${noteId}`, { id: noteId, kind: 'note', deletedAt: effectiveDeletedAt });
     this.meta = { ...this.meta, dirty: true, localWriteSeq: this.meta.localWriteSeq + 1 };
     return target;
   }
@@ -183,7 +215,7 @@ export class MemoryJournalStore {
     return this.avatars.get(key) ?? null;
   }
 
-  getAvatarsByKeys(keys: readonly string[]): Map<string, StoredAvatarRecord> {
+  getAvatarsByKeys(keys: ReadonlyArray<string>): Map<string, StoredAvatarRecord> {
     const map = new Map<string, StoredAvatarRecord>();
     for (const key of keys) {
       const record = this.avatars.get(key);
@@ -202,13 +234,28 @@ export class MemoryJournalStore {
     this.avatars.delete(key);
   }
 
-  gcUnreferencedAvatars(referencedKeys: ReadonlySet<string>): string[] {
-    const removed: string[] = [];
-    for (const key of Array.from(this.avatars.keys())) {
-      if (!referencedKeys.has(key)) {
-        this.avatars.delete(key);
-        removed.push(key);
+  gcUnreferencedAvatars(nowMs: number = Date.now()): string[] {
+    const liveKeys = new Set<string>();
+    for (const friend of this.friends.values()) {
+      if (friend.avatarKey !== null) {
+        liveKeys.add(friend.avatarKey);
       }
+    }
+    const removed: string[] = [];
+    for (const [key, record] of Array.from(this.avatars.entries())) {
+      if (liveKeys.has(key)) {
+        continue;
+      }
+      const isFreshStaged =
+        record.dirty &&
+        record.driveFileId === null &&
+        typeof record.stagedAtMs === 'number' &&
+        nowMs - record.stagedAtMs < STAGED_AVATAR_GRACE_MS;
+      if (isFreshStaged) {
+        continue;
+      }
+      this.avatars.delete(key);
+      removed.push(key);
     }
     return removed;
   }
@@ -230,6 +277,40 @@ export class MemoryJournalStore {
     const dirty = this.meta.localWriteSeq === expectedSeq ? false : true;
     this.meta = { ...this.meta, ...patch, dirty };
     return this.getSyncMeta();
+  }
+
+  clearLocalTombstoneMetadata(): void {
+    this.tombstones.clear();
+    this.meta = {
+      ...this.meta,
+      tombstonePrunedBefore: null,
+      pendingAvatarDeletes: [],
+    };
+  }
+
+  prepareAccountMerge(): void {
+    this.tombstones.clear();
+    for (const [id, friend] of this.friends.entries()) {
+      if (friend.avatarDriveFileId !== null) {
+        this.friends.set(id, { ...friend, avatarDriveFileId: null });
+      }
+    }
+    for (const [key, avatar] of this.avatars.entries()) {
+      this.avatars.set(key, { ...avatar, driveFileId: null, dirty: true });
+    }
+    this.meta = {
+      ...this.meta,
+      folderId: null,
+      avatarsFolderId: null,
+      journalFileId: null,
+      lastSyncedAt: null,
+      lastSyncedLocalAt: null,
+      tombstonePrunedBefore: null,
+      pendingAvatarDeletes: [],
+      missingAvatarDriveIds: [],
+      dirty: true,
+      localWriteSeq: this.meta.localWriteSeq + 1,
+    };
   }
 
   clearAllJournalData(): void {

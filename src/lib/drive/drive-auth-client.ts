@@ -50,19 +50,19 @@ export async function fetchDriveSessionStatus(
   if (!response.ok) {
     return null;
   }
-  const data = (await response.json()) as {
-    configured?: boolean;
-    connected?: boolean;
-    email?: string | null;
-    sub?: string | null;
-  };
-  const configured = data.configured === true;
-  const connected = configured && data.connected === true;
+  const data: unknown = await response.json().catch(() => null);
+  if (typeof data !== 'object' || data === null) {
+    return null;
+  }
+  const configured = 'configured' in data && data.configured === true;
+  const connected = configured && 'connected' in data && data.connected === true;
+  const email = 'email' in data && typeof data.email === 'string' ? data.email : null;
+  const sub = 'sub' in data && typeof data.sub === 'string' ? data.sub : null;
   return {
     configured,
     connected,
-    email: typeof data.email === 'string' ? data.email : null,
-    sub: typeof data.sub === 'string' ? data.sub : null,
+    email,
+    sub,
   };
 }
 
@@ -80,22 +80,37 @@ export async function requestDriveAccessToken(
     cache: 'no-store',
     signal: signal ?? AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
   });
-  const data = (await response.json().catch(() => null)) as
-    | { accessToken?: string; expiresAt?: number; email?: string; error?: string }
-    | null;
+  const data: unknown = await response.json().catch(() => null);
+  const record = typeof data === 'object' && data !== null ? data : null;
+  const errorCode = record !== null && 'error' in record && typeof record.error === 'string'
+    ? record.error
+    : null;
   if (response.status === 401) {
     return {
-      kind: data?.error === 'reauth_required' ? 'reauth-required' : 'not-connected',
+      kind: errorCode === 'reauth_required' ? 'reauth-required' : 'not-connected',
     };
   }
-  if (!response.ok || typeof data?.accessToken !== 'string' || typeof data.expiresAt !== 'number') {
+  const accessToken =
+    record !== null && 'accessToken' in record && typeof record.accessToken === 'string'
+      ? record.accessToken
+      : null;
+  const expiresAt =
+    record !== null && 'expiresAt' in record && typeof record.expiresAt === 'number'
+      ? record.expiresAt
+      : null;
+  const email =
+    record !== null && 'email' in record && typeof record.email === 'string'
+      ? record.email
+      : fallbackEmail;
+
+  if (!response.ok || accessToken === null || expiresAt === null) {
     throw new Error('Could not obtain Google Drive access token.');
   }
   return {
     kind: 'ok',
-    accessToken: data.accessToken,
-    expiresAt: data.expiresAt,
-    email: data.email ?? fallbackEmail,
+    accessToken,
+    expiresAt,
+    email,
   };
 }
 
@@ -163,6 +178,13 @@ export async function detectLocalAccountConflict(
   }
   const localSnapshot = await db.readSnapshot();
   if (localSnapshot.friends.length === 0 && localSnapshot.notes.length === 0) {
+    if (
+      previousSub !== null ||
+      localSnapshot.tombstones.length > 0 ||
+      (localSnapshot.pendingAvatarDeletes?.length ?? 0) > 0
+    ) {
+      await db.clearLocalTombstoneMetadata();
+    }
     return null;
   }
   return {
@@ -184,7 +206,7 @@ export async function applyAccountConflictStrategy(
     await db.clearAllJournalData();
     clearAllNoteDrafts();
   } else {
-    await db.resetAvatarDriveLinks();
+    await db.prepareAccountMerge();
   }
   await db.updateSyncMeta({
     folderId: null,

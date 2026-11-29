@@ -110,18 +110,21 @@ describe('drive-envelope AES-256-GCM sealing', () => {
     const legacy = await openAvatarEnvelope(rawPng);
     expect(Array.from(legacy)).toEqual(Array.from(rawPng));
 
-    // Downloading sealed PNG/JPEG with expectedMimeType=null preserves true MIME from magic bytes
+    // Downloading sealed PNG/JPEG preserves true MIME from magic bytes
     const rawJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
-    const sealedJpeg = await sealAvatarEnvelope(rawJpeg);
-    const pngRes = await downloadDriveAvatar('tok', 'av-png', null, async () =>
+    const sealedJpegV2 = await sealAvatarEnvelope(rawJpeg, 'av-jpg.jpg');
+    await expect(openAvatarEnvelope(sealedJpegV2, 'wrong-key.jpg')).rejects.toBeInstanceOf(
+      AvatarCorruptedError,
+    );
+    const pngRes = await downloadDriveAvatar('tok', 'av-png', 'av-png.png', async () =>
       new Response(new Uint8Array(sealedPng), {
         status: 200,
         headers: { 'Content-Type': 'application/octet-stream' },
       }),
     );
     expect(pngRes?.mimeType).toBe('image/png');
-    const jpegRes = await downloadDriveAvatar('tok', 'av-jpg', null, async () =>
-      new Response(new Uint8Array(sealedJpeg), {
+    const jpegRes = await downloadDriveAvatar('tok', 'av-jpg', 'av-jpg.jpg', async () =>
+      new Response(new Uint8Array(sealedJpegV2), {
         status: 200,
         headers: { 'Content-Type': 'application/octet-stream' },
       }),

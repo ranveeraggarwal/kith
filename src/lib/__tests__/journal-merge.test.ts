@@ -11,10 +11,10 @@ import {
   JOURNAL_SCHEMA_VERSION,
   JournalCorruptedError,
   LOCAL_OWNER_ID,
-  parseJournalSnapshot,
   SchemaVersionTooNewError,
 } from '@/lib/drive/journal-types';
 import type { JournalSnapshot, StoredFriend } from '@/lib/drive/journal-types';
+import { parseJournalSnapshot } from '@/lib/drive/journal-validator';
 import type { Note } from '@/lib/types';
 
 function makeFriend(overrides: Partial<StoredFriend> = {}): StoredFriend {

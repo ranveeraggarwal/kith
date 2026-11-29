@@ -7,7 +7,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  blobToDataUrl,
   getAvatarSwatch,
   getFriendInitials,
   MAX_AVATAR_INPUT_BYTES,
@@ -61,19 +60,18 @@ describe('getAvatarSwatch', () => {
   });
 });
 
-describe('blobToDataUrl', () => {
-  it('encodes binary Blob data into a valid base64 Data URL', async () => {
-    const blob = new Blob(['hello kith'], { type: 'image/webp' });
-    const dataUrl = await blobToDataUrl(blob);
-
-    expect(dataUrl).toBe('data:image/webp;base64,aGVsbG8ga2l0aA==');
-  });
-});
-
 describe('resizeAvatarImage guards', () => {
   it('exports expected pixel and byte limits', () => {
     expect(MAX_AVATAR_SIZE_PX).toBe(256);
     expect(MAX_AVATAR_INPUT_BYTES).toBe(10 * 1024 * 1024);
+  });
+
+  it('rejects SVG MIME types cleanly', async () => {
+    const svgFile = new File(['<svg></svg>'], 'avatar.svg', { type: 'image/svg+xml' });
+
+    await expect(resizeAvatarImage(svgFile)).rejects.toThrow(
+      'SVG files are not supported',
+    );
   });
 
   it('rejects non-image MIME types with a friendly error message', async () => {

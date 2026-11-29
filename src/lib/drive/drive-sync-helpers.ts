@@ -4,12 +4,15 @@
  */
 
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
+import { DriveUnauthorizedError } from '@/lib/drive/drive-http';
 import {
   downloadDriveAvatar,
-  downloadDriveJournalRevision,
-  listDriveJournalRevisionIds,
   uploadDriveAvatar,
 } from '@/lib/drive/drive-media-api';
+import {
+  downloadDriveJournalRevision,
+  listDriveJournalRevisionIds,
+} from '@/lib/drive/drive-revisions-api';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const AVATAR_DOWNLOAD_CONCURRENCY = 4;
@@ -100,7 +103,7 @@ export async function downloadMissingAvatarsBounded(
         const downloaded = await downloadDriveAvatar(
           accessToken,
           friend.avatarDriveFileId,
-          friend.avatarMimeType,
+          friend.avatarKey,
           fetchImpl,
           signal,
         );
@@ -117,7 +120,7 @@ export async function downloadMissingAvatarsBounded(
           downloadedAny = true;
         }
       } catch (error: unknown) {
-        if (signal?.aborted) {
+        if (signal?.aborted || error instanceof DriveUnauthorizedError) {
           throw error;
         }
       }
@@ -127,6 +130,35 @@ export async function downloadMissingAvatarsBounded(
   const workerCount = Math.min(AVATAR_DOWNLOAD_CONCURRENCY, toDownload.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return { downloadedAny, newlyMissingIds };
+}
+
+/** Revisions merged when either head revision is missing from the listing. */
+const FALLBACK_SKIPPED_REVISIONS = 3;
+
+/**
+ * Picks the revisions written between this device's last-seen head and its
+ * own upload.
+ *
+ * Either head can be absent from Drive's listing (the revisions list lags
+ * right after an upload, or an old revision was pruned). In that case the
+ * nearest revisions before the new head are merged instead of skipping
+ * reconciliation; merging an already-seen revision is a harmless no-op.
+ *
+ * @param revisionIds Drive revision IDs, oldest first.
+ * @param previousHeadRevisionId Head revision observed when the journal was downloaded.
+ * @param newHeadRevisionId Head revision returned by this device's upload.
+ * @returns Revision IDs to download and merge (possibly empty).
+ */
+export function selectSkippedRevisionIds(
+  revisionIds: ReadonlyArray<string>,
+  previousHeadRevisionId: string | null,
+  newHeadRevisionId: string | null,
+): string[] {
+  const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
+  const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : -1;
+  const upper = endIdx >= 0 ? endIdx : revisionIds.length;
+  const lower = startIdx >= 0 ? startIdx + 1 : Math.max(0, upper - FALLBACK_SKIPPED_REVISIONS);
+  return lower < upper ? revisionIds.slice(lower, upper) : [];
 }
 
 /** Downloads and merges intervening Drive revisions when a concurrent PATCH bumped `version`. */
@@ -143,19 +175,7 @@ export async function reconcileSkippedRevisions(
   signal?: AbortSignal,
 ): Promise<{ merged: JournalSnapshot; writeSeq: number; localChanged: boolean } | null> {
   const revisionIds = await listDriveJournalRevisionIds(accessToken, fileId, fetchImpl, signal);
-  if (revisionIds.length < 2) {
-    return null;
-  }
-  const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
-  const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : revisionIds.length - 1;
-  if (startIdx >= 0 && endIdx >= 0 && endIdx <= startIdx + 1) {
-    // No intervening content revision exists (Drive incremented `version` for internal metadata only).
-    return null;
-  }
-  const skippedIds =
-    startIdx >= 0 && endIdx > startIdx + 1
-      ? revisionIds.slice(startIdx + 1, endIdx)
-      : revisionIds.slice(-3, -1);
+  const skippedIds = selectSkippedRevisionIds(revisionIds, previousHeadRevisionId, newHeadRevisionId);
   if (skippedIds.length === 0) {
     return null;
   }

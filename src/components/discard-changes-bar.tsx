@@ -6,6 +6,7 @@
 'use client';
 
 import type { ReactElement } from 'react';
+import { useEffect, useRef } from 'react';
 
 import type { StagedAvatarFile } from '@/components/friend-avatar-picker';
 import type { Friend, UpsertFriendInput } from '@/lib/types';
@@ -102,11 +103,18 @@ export function DiscardChangesBar({
   onKeepEditing,
   onDiscard,
 }: DiscardChangesBarProps): ReactElement {
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    keepEditingRef.current?.focus();
+  }, []);
+
   return (
     <div className={styles.discardBar} role="alert">
       <p className={styles.discardMessage}>Discard unsaved changes?</p>
       <div className={styles.discardActions}>
         <button
+          ref={keepEditingRef}
           type="button"
           className={`btn btn-secondary ${styles.discardBtn}`}
           onClick={onKeepEditing}

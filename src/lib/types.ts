@@ -44,6 +44,8 @@ export interface FriendWithStats extends Friend {
   lastMetDate: string | null;
   daysSinceMet: number | null;
   matchedSnippet: string | null;
+  /** Where `matchedSnippet` came from (`null` when there is no snippet). */
+  matchedSnippetSource: 'note' | 'pinned' | null;
 }
 
 /** Input payload when creating or updating a friend. */

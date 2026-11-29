@@ -17,6 +17,7 @@ import type {
   InstallPromptMode,
 } from '@/lib/pwa-install';
 import {
+  getSafeLocalStorage,
   isBeforeInstallPromptEvent,
   isInstallPromptDismissed,
   isIosSafariEnvironment,
@@ -62,7 +63,7 @@ export function PwaInstallToast(): ReactElement | null {
 
       if (
         isStandaloneDisplayMode(window) ||
-        isInstallPromptDismissed(window.localStorage)
+        isInstallPromptDismissed(getSafeLocalStorage(window))
       ) {
         return;
       }
@@ -84,12 +85,12 @@ export function PwaInstallToast(): ReactElement | null {
       maxTouchPoints: window.navigator.maxTouchPoints ?? 0,
       isStandalone: false,
     });
-    if (isIosSafari && !isInstallPromptDismissed(window.localStorage)) {
+    if (isIosSafari && !isInstallPromptDismissed(getSafeLocalStorage(window))) {
       iosTimerId = window.setTimeout(() => {
         if (
           deferredPromptRef.current === null &&
           !isStandaloneDisplayMode(window) &&
-          !isInstallPromptDismissed(window.localStorage)
+          !isInstallPromptDismissed(getSafeLocalStorage(window))
         ) {
           setPromptMode('ios-safari');
         }
@@ -118,7 +119,7 @@ export function PwaInstallToast(): ReactElement | null {
       await promptEvent.prompt();
       const choice = await promptEvent.userChoice;
       if (choice.outcome === 'dismissed') {
-        persistInstallPromptDismissed(window.localStorage);
+        persistInstallPromptDismissed(getSafeLocalStorage(window));
       }
     } catch {
       // Close quietly if the browser rejects a stale or cancelled prompt.
@@ -130,7 +131,7 @@ export function PwaInstallToast(): ReactElement | null {
   }
 
   function handleDismissClick(): void {
-    persistInstallPromptDismissed(window.localStorage);
+    persistInstallPromptDismissed(getSafeLocalStorage(window));
     setPromptMode(null);
   }
 

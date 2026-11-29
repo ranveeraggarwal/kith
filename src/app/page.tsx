@@ -7,7 +7,6 @@
 'use client';
 
 import { Plus } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
 import type { ReactElement } from 'react';
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -18,6 +17,7 @@ import {
   persistSortMode,
   readStoredSortMode,
 } from '@/components/directory-toolbar';
+import { DriveCallbackBanner } from '@/components/drive-callback-banner';
 import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
 import {
@@ -26,6 +26,7 @@ import {
   getRepository,
 } from '@/lib/data/get-repository';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
+import { runTrackedMutation } from '@/lib/mutation-seq';
 import type { Friend, Note, SortMode, UpsertFriendInput } from '@/lib/types';
 
 import styles from './home.module.css';
@@ -35,59 +36,6 @@ const getServerSortMode = (): SortMode => 'recent';
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
-}
-
-function describeDriveCallbackError(code: string): string {
-  if (code === 'cancelled') {
-    return 'Google Drive connection was cancelled. Your journal stays saved locally.';
-  }
-  if (code === 'not_configured') {
-    return 'Google Drive sync is not configured on this deployment. Your journal stays saved locally.';
-  }
-  if (code === 'scope_missing') {
-    return 'Google Drive app data permission was not checked. Please reconnect and allow Kith to store its own app data in Drive.';
-  }
-  if (code === 'missing_refresh_token') {
-    return 'Google did not return an offline refresh token. Remove Kith from Google Account permissions and reconnect.';
-  }
-  if (code === 'invalid_state') {
-    return 'The Google Sign-In session expired before completing. Please try connecting again.';
-  }
-  return 'Could not connect Google Drive. Please try again.';
-}
-
-function DriveCallbackBanner(): ReactElement | null {
-  const searchParams = useSearchParams();
-  const driveErrorParam = searchParams.get('drive_error');
-  const driveStatusParam = searchParams.get('drive');
-  // Latch the initial error in state so Next.js 16's patched history.replaceState does not clear it.
-  const [latchedError] = useState<string | null>(() => driveErrorParam);
-  const [dismissed, setDismissed] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (driveErrorParam === null && driveStatusParam === null) {
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    params.delete('drive_error');
-    params.delete('drive');
-    const nextSearch = params.toString();
-    const nextUrl =
-      nextSearch.length > 0 ? `${window.location.pathname}?${nextSearch}` : window.location.pathname;
-    window.history.replaceState({}, '', nextUrl);
-  }, [driveErrorParam, driveStatusParam]);
-
-  if (latchedError === null || dismissed) {
-    return null;
-  }
-  return (
-    <div className={styles.errorBanner} role="alert">
-      <span>{describeDriveCallbackError(latchedError)}</span>
-      <button type="button" className="btn btn-ghost" onClick={() => setDismissed(true)}>
-        Dismiss
-      </button>
-    </div>
-  );
 }
 
 /** Renders Kith's local-first Home Screen friend directory. */
@@ -118,7 +66,11 @@ export default function HomePage(): ReactElement {
           repo.listFriends(),
           repo.listAllNotes(),
         ]);
-        if (!active || mutationSeqRef.current !== startedAtSeq) {
+        if (!active) {
+          return;
+        }
+        if (mutationSeqRef.current !== startedAtSeq) {
+          setLoadAttempt((previous) => previous + 1);
           return;
         }
         setFriends(loadedFriends);
@@ -166,9 +118,10 @@ export default function HomePage(): ReactElement {
   }
 
   async function handleCreateFriend(input: UpsertFriendInput): Promise<void> {
-    mutationSeqRef.current += 1;
-    const createdFriend = await repo.createFriend(input);
-    setFriends((previous) => [createdFriend, ...previous]);
+    await runTrackedMutation(mutationSeqRef, async () => {
+      const createdFriend = await repo.createFriend(input);
+      setFriends((previous) => [createdFriend, ...previous]);
+    });
   }
 
   if (loadError !== null) {
@@ -176,6 +129,7 @@ export default function HomePage(): ReactElement {
       <>
         <AppHeader />
         <main className="journal-shell">
+          <h1 className="sr-only">Friends</h1>
           <section className={styles.directorySection} aria-label="Journal status">
             <DirectoryStateCard
               variant="error"
@@ -194,6 +148,7 @@ export default function HomePage(): ReactElement {
       <>
         <AppHeader />
         <main className="journal-shell">
+          <h1 className="sr-only">Friends</h1>
           <div className="loading-shell" role="status" aria-live="polite">
             Opening your journal…
           </div>
@@ -260,7 +215,7 @@ export default function HomePage(): ReactElement {
             <ul className={styles.friendList} aria-label="Friends directory">
               {displayedFriends.map((friend) => (
                 <li key={friend.id}>
-                  <FriendListRow friend={friend} searchQuery={trimmedQuery} />
+                  <FriendListRow friend={friend} />
                 </li>
               ))}
             </ul>

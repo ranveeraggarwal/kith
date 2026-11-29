@@ -5,6 +5,7 @@
  */
 
 import { AvatarBlobUrlCache } from '@/lib/data/avatar-url-cache';
+import { exportPortableJournal, importPortableJournal } from '@/lib/data/journal-backup';
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
 import {
   assertAllowedAvatarUpload,
@@ -15,7 +16,6 @@ import {
 } from '@/lib/data/repo-helpers';
 import type { KithRepository } from '@/lib/data/repository';
 import { clearFriendNoteDrafts, clearNoteDraft } from '@/lib/drafts';
-import { openJournalEnvelope } from '@/lib/drive/drive-envelope';
 import { nextMonotonicIso } from '@/lib/drive/journal-merge';
 import {
   LOCAL_OWNER_ID,
@@ -30,11 +30,17 @@ import { validateFirstName, validateLastNameOrTag, validatePinnedContext } from 
 export class LocalJournalRepository implements KithRepository {
   private readonly db: LocalJournalDb;
   private readonly onLocalMutation: () => void;
+  private readonly onLocalImport: (activeAvatarKeys: string[]) => void;
   private readonly avatarUrls: AvatarBlobUrlCache;
 
-  constructor(db: LocalJournalDb, onLocalMutation: () => void = () => {}) {
+  constructor(
+    db: LocalJournalDb,
+    onLocalMutation: () => void = () => {},
+    onLocalImport: (activeAvatarKeys: string[]) => void = () => {},
+  ) {
     this.db = db;
     this.onLocalMutation = onLocalMutation;
+    this.onLocalImport = onLocalImport;
     this.avatarUrls = new AvatarBlobUrlCache(db);
   }
 
@@ -184,6 +190,7 @@ export class LocalJournalRepository implements KithRepository {
       mimeType: safeMime,
       driveFileId: null,
       dirty: true,
+      stagedAtMs: Date.now(),
     };
     await this.db.putAvatar(record);
     return this.avatarUrls.register(record);
@@ -241,31 +248,18 @@ export class LocalJournalRepository implements KithRepository {
     this.onLocalMutation();
   }
 
-  /** Exports the current local journal snapshot as portable formatted JSON. */
+  /** Exports the current local journal snapshot and avatars as portable formatted JSON. */
   async exportJournalJson(): Promise<string> {
-    const snapshot = await this.db.readSnapshot();
-    return JSON.stringify(snapshot, null, 2);
+    return exportPortableJournal(this.db);
   }
 
   /** Validates and merges a user-selected JSON backup file into the local journal. */
   async importJournalJson(rawJson: string): Promise<{ friendCount: number; noteCount: number }> {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawJson) as unknown;
-    } catch {
-      throw new Error('Selected file is not valid JSON.');
-    }
-    const incoming = await openJournalEnvelope(parsed);
-    const { result } = await this.db.mergeRemoteSnapshotAtomic(
-      incoming,
-      new Date().toISOString(),
-      null,
-    );
-    await this.db.updateSyncMeta({ dirty: true });
-    this.onLocalMutation();
-    return {
-      friendCount: result.merged.friends.length,
-      noteCount: result.merged.notes.length,
-    };
+    const summary = await importPortableJournal(this.db, rawJson, (activeAvatarKeys) => {
+      this.avatarUrls.reconcile(new Set(activeAvatarKeys));
+      this.onLocalImport(activeAvatarKeys);
+      this.onLocalMutation();
+    });
+    return summary;
   }
 }

@@ -9,6 +9,7 @@ import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
 import { PwaInstallToast } from '@/components/pwa-install-toast';
+import { ServiceWorkerRegistrar } from '@/components/service-worker-registrar';
 
 import './globals.css';
 import './primitives.css';
@@ -101,6 +102,7 @@ export default async function RootLayout({
         <div className="app-root">
           {children}
           <PwaInstallToast />
+          <ServiceWorkerRegistrar />
         </div>
       </body>
     </html>

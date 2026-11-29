@@ -1,14 +1,13 @@
 /**
  * @fileoverview Google Drive REST v3 helpers for AES-256-GCM wrapped avatar
- * binaries, journal revisions, resumable uploads, `appDataFolder` cleanup,
- * and corrupted-file quarantine.
+ * binaries, resumable uploads, `appDataFolder` cleanup, and corrupted-file
+ * quarantine.
  */
 
-import { assertAllowedAvatarUpload } from '@/lib/data/repo-helpers';
+import { assertAllowedAvatarUpload, MAX_AVATAR_UPLOAD_BYTES } from '@/lib/data/repo-helpers';
 import {
   AvatarCorruptedError,
   openAvatarEnvelope,
-  openJournalEnvelope,
   sealAvatarEnvelope,
 } from '@/lib/drive/drive-envelope';
 import {
@@ -18,12 +17,13 @@ import {
   DRIVE_UPLOAD_URL,
   driveFetch,
   DriveNotFoundError,
+  DriveUnauthorizedError,
   isDriveFileSummary,
 } from '@/lib/drive/drive-http';
-import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const UPLOAD_TIMEOUT_MS = 30_000;
 const JOURNAL_FILE_NAME = 'journal.json';
+const MAX_SEALED_AVATAR_DOWNLOAD_BYTES = MAX_AVATAR_UPLOAD_BYTES + 1024;
 
 function detectImageMimeType(bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/webp' | null {
   if (
@@ -69,6 +69,51 @@ function parseVersionNum(raw: unknown): number | null {
   return null;
 }
 
+function isValidUploadLocation(rawLocation: string | null): rawLocation is string {
+  if (rawLocation === null || rawLocation.length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawLocation);
+    const expectedOrigin = new URL(DRIVE_UPLOAD_URL).origin;
+    return parsed.origin === expectedOrigin;
+  } catch {
+    return false;
+  }
+}
+
+async function readResponseBytesBounded(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  if (response.body === null) {
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    return buffer.byteLength <= maxBytes ? buffer : null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 /** Uploads `journal.json` via Google Drive resumable upload protocol (for payloads >2 MB). */
 export async function uploadJournalResumable(
   accessToken: string,
@@ -111,7 +156,7 @@ export async function uploadJournalResumable(
     throw new DriveNotFoundError('Google Drive journal file was deleted before upload.');
   }
   const uploadUrl = initRes.headers.get('Location');
-  if (!initRes.ok || uploadUrl === null) {
+  if (!initRes.ok || !isValidUploadLocation(uploadUrl)) {
     throw new Error(`Could not initiate resumable Google Drive upload (${initRes.status}).`);
   }
 
@@ -140,53 +185,6 @@ export async function uploadJournalResumable(
   };
 }
 
-/** Lists recent Drive revision IDs for `journal.json` (used to reconcile concurrent PATCHes). */
-export async function listDriveJournalRevisionIds(
-  accessToken: string,
-  fileId: string,
-  fetchImpl: typeof fetch = fetch,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/revisions?fields=revisions(id)&pageSize=20`,
-    accessToken,
-    { signal },
-    fetchImpl,
-  );
-  if (!response.ok) {
-    return [];
-  }
-  const json: unknown = await response.json().catch(() => null);
-  if (typeof json !== 'object' || json === null || !('revisions' in json) || !Array.isArray(json.revisions)) {
-    return [];
-  }
-  return json.revisions.filter(isDriveFileSummary).map((rev) => rev.id);
-}
-
-/** Downloads and opens a specific Drive revision of `journal.json` for reconciliation. */
-export async function downloadDriveJournalRevision(
-  accessToken: string,
-  fileId: string,
-  revisionId: string,
-  fetchImpl: typeof fetch = fetch,
-  signal?: AbortSignal,
-): Promise<JournalSnapshot | null> {
-  const response = await driveFetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/revisions/${encodeURIComponent(revisionId)}?alt=media`,
-    accessToken,
-    { signal },
-    fetchImpl,
-  );
-  if (!response.ok) {
-    return null;
-  }
-  try {
-    return await openJournalEnvelope(await response.json());
-  } catch {
-    return null;
-  }
-}
-
 /** Encrypts and uploads a friend avatar binary into hidden `appDataFolder`, returning its file ID. */
 export async function uploadDriveAvatar(
   accessToken: string,
@@ -196,7 +194,7 @@ export async function uploadDriveAvatar(
   signal?: AbortSignal,
 ): Promise<string> {
   const rawBytes = new Uint8Array(await blob.arrayBuffer());
-  const sealedBytes = await sealAvatarEnvelope(rawBytes);
+  const sealedBytes = await sealAvatarEnvelope(rawBytes, fileKey);
   const opaqueName = `${fileKey.replace(/\.[^.]+$/, '')}.bin`;
   const { body, contentType } = buildMultipartBody(
     {
@@ -232,13 +230,12 @@ export async function uploadDriveAvatar(
 
 /**
  * Downloads, decrypts, and validates a friend avatar image Blob from `appDataFolder`.
- * Returns `null` when the file is missing (404) or permanently unreadable/corrupted
- * so callers stop re-fetching it on subsequent syncs.
+ * Returns `null` when missing (404), oversized (>2 MB), or corrupted/non-image.
  */
 export async function downloadDriveAvatar(
   accessToken: string,
   fileId: string,
-  expectedMimeType: string | null,
+  avatarKey: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<{ blob: Blob; mimeType: string } | null> {
@@ -254,53 +251,59 @@ export async function downloadDriveAvatar(
   if (!response.ok) {
     throw new Error(`Could not download avatar from Google Drive (${response.status}).`);
   }
-  const rawBlob = await response.blob();
-  const encryptedBytes = new Uint8Array(await rawBlob.arrayBuffer());
+  const encryptedBytes = await readResponseBytesBounded(response, MAX_SEALED_AVATAR_DOWNLOAD_BYTES);
+  if (encryptedBytes === null) {
+    return null;
+  }
   let decryptedBytes: Uint8Array;
   try {
-    decryptedBytes = await openAvatarEnvelope(encryptedBytes);
+    decryptedBytes = await openAvatarEnvelope(encryptedBytes, avatarKey);
   } catch (error: unknown) {
     if (error instanceof AvatarCorruptedError) {
       return null;
     }
     throw error;
   }
+  const detectedMime = detectImageMimeType(decryptedBytes);
+  if (detectedMime === null) {
+    return null;
+  }
   const copy = new ArrayBuffer(decryptedBytes.byteLength);
   new Uint8Array(copy).set(decryptedBytes);
-  const detectedMime = detectImageMimeType(decryptedBytes);
-  const candidateMime =
-    detectedMime ?? expectedMimeType ?? (rawBlob.type.startsWith('image/') ? rawBlob.type : 'image/webp');
-  const candidateBlob = new Blob([copy], { type: candidateMime });
-  let safeMime: string;
+  const candidateBlob = new Blob([copy], { type: detectedMime });
   try {
-    safeMime = assertAllowedAvatarUpload(candidateBlob, candidateMime);
+    const safeMime = assertAllowedAvatarUpload(candidateBlob, detectedMime);
+    const safeBlob =
+      candidateBlob.type === safeMime ? candidateBlob : new Blob([copy], { type: safeMime });
+    return { blob: safeBlob, mimeType: safeMime };
   } catch {
     return null;
   }
-  const safeBlob =
-    candidateBlob.type === safeMime ? candidateBlob : new Blob([copy], { type: safeMime });
-  return { blob: safeBlob, mimeType: safeMime };
 }
 
 /**
- * Best-effort deletes an expired orphaned avatar or merged duplicate file in
- * `appDataFolder` (Google Drive's `appDataFolder` does not support Trash).
+ * Deletes a file in `appDataFolder`, returning `true` when Drive confirms
+ * `2xx` or `404` (already deleted) and rethrowing `DriveUnauthorizedError`.
  */
-export async function deleteAppDataFileBestEffort(
+export async function deleteAppDataFileConfirmed(
   accessToken: string,
   fileId: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await driveFetch(
+    const response = await driveFetch(
       `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`,
       accessToken,
       { method: 'DELETE', signal },
       fetchImpl,
     );
-  } catch {
-    // Best-effort cleanup should never fail sync.
+    return response.ok || response.status === 404;
+  } catch (error: unknown) {
+    if (error instanceof DriveUnauthorizedError) {
+      throw error;
+    }
+    return false;
   }
 }
 

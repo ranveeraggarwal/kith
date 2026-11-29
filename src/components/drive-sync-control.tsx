@@ -71,6 +71,29 @@ function getStatusLabel(snapshot: SyncStateSnapshot): string {
   return 'Synced';
 }
 
+function getSyncButtonStatusClass(snapshot: SyncStateSnapshot, isErrorLike: boolean): string {
+  if (isErrorLike) {
+    return styles.syncButtonError;
+  }
+  if (snapshot.status === 'synced' && !snapshot.hasPendingChanges) {
+    return styles.syncButtonSynced;
+  }
+  return '';
+}
+
+function renderSyncStatusIcon(snapshot: SyncStateSnapshot, isErrorLike: boolean): ReactElement {
+  if (snapshot.status === 'syncing') {
+    return <RefreshCw size={16} strokeWidth={1.9} className={styles.spin} aria-hidden="true" />;
+  }
+  if (snapshot.status === 'offline') {
+    return <CloudOff size={16} strokeWidth={1.8} aria-hidden="true" />;
+  }
+  if (isErrorLike) {
+    return <AlertCircle size={16} strokeWidth={1.8} aria-hidden="true" />;
+  }
+  return <Check size={16} strokeWidth={2.2} aria-hidden="true" />;
+}
+
 /** Renders local-only backup tools or Google Drive sync controls in the header. */
 export function DriveSyncControl(): ReactElement {
   const syncManager = getDriveSyncManager();
@@ -84,6 +107,7 @@ export function DriveSyncControl(): ReactElement {
   const [isBusy, setIsBusy] = useState<boolean>(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     void syncManager.initialize();
@@ -94,13 +118,18 @@ export function DriveSyncControl(): ReactElement {
       return undefined;
     }
     function handleOutsideClick(event: MouseEvent): void {
-      if (containerRef.current !== null && !containerRef.current.contains(event.target as Node)) {
+      if (
+        containerRef.current !== null &&
+        event.target instanceof Node &&
+        !containerRef.current.contains(event.target)
+      ) {
         setIsMenuOpen(false);
       }
     }
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
         setIsMenuOpen(false);
+        triggerRef.current?.focus();
       }
     }
     document.addEventListener('mousedown', handleOutsideClick);
@@ -156,6 +185,7 @@ export function DriveSyncControl(): ReactElement {
     return (
       <div ref={containerRef} className={styles.wrapper}>
         <button
+          ref={triggerRef}
           id="drive-status-badge"
           type="button"
           className={styles.localBadge}
@@ -198,18 +228,18 @@ export function DriveSyncControl(): ReactElement {
 
   if (!snapshot.connected) {
     const needsReauth = snapshot.status === 'reauth-required';
+    const connectLabel = needsReauth ? 'Reconnect Drive' : 'Connect Google Drive';
     return (
       <button
         id="connect-drive-button"
         type="button"
         className={`${styles.connectLink} ${needsReauth ? styles.syncButtonError : ''}`}
         onClick={handleConnectDrive}
+        aria-label={connectLabel}
         title="Connect Google Drive for multi-device sync (stored in Kith's hidden appDataFolder)"
       >
         <Cloud size={16} strokeWidth={1.8} aria-hidden="true" />
-        <span className={styles.buttonLabel}>
-          {needsReauth ? 'Reconnect Drive' : 'Connect Google Drive'}
-        </span>
+        <span className={styles.buttonLabel}>{connectLabel}</span>
       </button>
     );
   }
@@ -219,16 +249,13 @@ export function DriveSyncControl(): ReactElement {
     snapshot.status === 'error' ||
     snapshot.status === 'corrupted' ||
     snapshot.status === 'account-conflict';
-  const statusClass = isErrorLike
-    ? styles.syncButtonError
-    : snapshot.status === 'synced' && !snapshot.hasPendingChanges
-      ? styles.syncButtonSynced
-      : '';
+  const statusClass = getSyncButtonStatusClass(snapshot, isErrorLike);
 
   return (
     <>
       <div ref={containerRef} className={styles.wrapper}>
         <button
+          ref={triggerRef}
           id="drive-sync-button"
           type="button"
           className={`${styles.syncButton} ${statusClass}`}
@@ -238,15 +265,7 @@ export function DriveSyncControl(): ReactElement {
           aria-label={`Google Drive sync: ${label}`}
           title={snapshot.email !== null ? `Google Drive (${snapshot.email}) — ${label}` : label}
         >
-          {snapshot.status === 'syncing' ? (
-            <RefreshCw size={16} strokeWidth={1.9} className={styles.spin} aria-hidden="true" />
-          ) : snapshot.status === 'offline' ? (
-            <CloudOff size={16} strokeWidth={1.8} aria-hidden="true" />
-          ) : isErrorLike ? (
-            <AlertCircle size={16} strokeWidth={1.8} aria-hidden="true" />
-          ) : (
-            <Check size={16} strokeWidth={2.2} aria-hidden="true" />
-          )}
+          {renderSyncStatusIcon(snapshot, isErrorLike)}
           <span className={styles.buttonLabel}>{label}</span>
         </button>
 

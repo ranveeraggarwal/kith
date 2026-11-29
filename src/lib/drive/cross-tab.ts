@@ -10,8 +10,40 @@ const BROADCAST_CHANNEL_NAME = 'kith-sync-events';
 /** Cross-tab synchronization message broadcast between open Kith tabs. */
 export type CrossTabEvent =
   | { type: 'journal-changed' }
-  | { type: 'drive-disconnected' }
-  | { type: 'sync-completed'; lastSyncedAt: string };
+  | { type: 'drive-disconnected'; wipedLocal: boolean }
+  | {
+      type: 'sync-completed';
+      lastSyncedAt: string;
+      stillDirty: boolean;
+      remoteDataArrived: boolean;
+      activeAvatarKeys: string[];
+    };
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isCrossTabEvent(value: unknown): value is CrossTabEvent {
+  if (typeof value !== 'object' || value === null || !('type' in value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  if (obj.type === 'journal-changed') {
+    return true;
+  }
+  if (obj.type === 'drive-disconnected') {
+    return typeof obj.wipedLocal === 'boolean';
+  }
+  if (obj.type === 'sync-completed') {
+    return (
+      typeof obj.lastSyncedAt === 'string' &&
+      typeof obj.stillDirty === 'boolean' &&
+      typeof obj.remoteDataArrived === 'boolean' &&
+      isStringArray(obj.activeAvatarKeys)
+    );
+  }
+  return false;
+}
 
 /** Runs `task` inside a browser-wide exclusive Web Lock when `navigator.locks` exists. */
 export async function withDriveSyncLock<T>(task: () => Promise<T>): Promise<T> {
@@ -29,16 +61,8 @@ export class KithSyncBroadcaster {
     if (typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
       this.channel.onmessage = (message: MessageEvent<unknown>) => {
-        const data = message.data;
-        if (typeof data === 'object' && data !== null && 'type' in data) {
-          const typed = data as CrossTabEvent;
-          if (
-            typed.type === 'journal-changed' ||
-            typed.type === 'drive-disconnected' ||
-            typed.type === 'sync-completed'
-          ) {
-            onEvent(typed);
-          }
+        if (isCrossTabEvent(message.data)) {
+          onEvent(message.data);
         }
       };
     } else {

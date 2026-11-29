@@ -15,15 +15,12 @@ import {
   DRIVE_UPLOAD_URL,
   driveFetch,
   DriveNotFoundError,
-  DriveUnauthorizedError,
   isDriveFileSummary,
   queryMatchingFiles,
 } from '@/lib/drive/drive-http';
 import { uploadJournalResumable } from '@/lib/drive/drive-media-api';
 import { JournalCorruptedError } from '@/lib/drive/journal-types';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
-
-export { APP_DATA_FOLDER_ID, DriveUnauthorizedError };
 
 const JOURNAL_FILE_NAME = 'journal.json';
 const UPLOAD_TIMEOUT_MS = 30_000;
@@ -101,39 +98,41 @@ export async function downloadDriveJournal(
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<DownloadedDriveJournal> {
-  const [metaRes, mediaRes] = await Promise.all([
-    driveFetch(
-      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,version,headRevisionId,trashed`,
-      accessToken,
-      { signal },
-      fetchImpl,
-    ),
-    driveFetch(
-      `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`,
-      accessToken,
-      { signal },
-      fetchImpl,
-    ),
-  ]);
-
-  if (metaRes.status === 404 || mediaRes.status === 404) {
+  const metaRes = await driveFetch(
+    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,version,headRevisionId,trashed`,
+    accessToken,
+    { signal },
+    fetchImpl,
+  );
+  if (metaRes.status === 404) {
     throw new DriveNotFoundError('Google Drive journal file was deleted or moved.');
   }
-  if (!mediaRes.ok) {
-    throw new Error(`Could not download journal from Google Drive (${mediaRes.status}).`);
+  if (!metaRes.ok) {
+    throw new Error(`Could not inspect journal metadata in Google Drive (${metaRes.status}).`);
   }
 
   let version: number | null = null;
   let headRevisionId: string | null = null;
-  if (metaRes.ok) {
-    const metaJson: unknown = await metaRes.json().catch(() => null);
-    if (isDriveFileSummary(metaJson)) {
-      if (metaJson.trashed === true) {
-        throw new DriveNotFoundError('Google Drive journal file is unavailable.');
-      }
-      version = parseVersionNumber(metaJson.version);
-      headRevisionId = typeof metaJson.headRevisionId === 'string' ? metaJson.headRevisionId : null;
+  const metaJson: unknown = await metaRes.json().catch(() => null);
+  if (isDriveFileSummary(metaJson)) {
+    if (metaJson.trashed === true) {
+      throw new DriveNotFoundError('Google Drive journal file is unavailable.');
     }
+    version = parseVersionNumber(metaJson.version);
+    headRevisionId = typeof metaJson.headRevisionId === 'string' ? metaJson.headRevisionId : null;
+  }
+
+  const mediaRes = await driveFetch(
+    `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`,
+    accessToken,
+    { signal },
+    fetchImpl,
+  );
+  if (mediaRes.status === 404) {
+    throw new DriveNotFoundError('Google Drive journal file was deleted or moved.');
+  }
+  if (!mediaRes.ok) {
+    throw new Error(`Could not download journal from Google Drive (${mediaRes.status}).`);
   }
 
   let raw: unknown;

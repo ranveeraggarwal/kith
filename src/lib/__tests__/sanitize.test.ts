@@ -144,6 +144,14 @@ describe('htmlToPlainText', () => {
       'Tom & Jerry <3 > "quoted" \'single\' text &lt;',
     );
   });
+
+  it('decodes numeric entities without re-decoding escaped entity text', () => {
+    expect(htmlToPlainText('<p>&#60;b&#62; &#x1F600;</p>')).toBe('<b> \u{1F600}');
+    expect(htmlToPlainText('<p>use &amp;#60;b&amp;#62; for bold</p>')).toBe(
+      'use &#60;b&#62; for bold',
+    );
+    expect(htmlToPlainText('<p>&#1; &#xD800;</p>')).toBe('&#1; &#xD800;');
+  });
 });
 
 describe('isEmptyNoteHtml', () => {

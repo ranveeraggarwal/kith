@@ -1,18 +1,20 @@
 /**
  * @fileoverview Popover UI for Kith's local-only backup tools and connected
- * Google Drive sync menu (sync status, plaintext disclosure, corrupted-file
- * recovery, JSON export/import, and two-option disconnect/wipe).
+ * Google Drive sync menu (sync status, key-in-envelope disclosure,
+ * corrupted-file recovery, JSON export/import, and two-option disconnect/wipe).
  */
 
 'use client';
 
 import { Download, LogOut, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { ChangeEvent, ReactElement } from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
 
 import styles from './drive-sync-control.module.css';
+
+const MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024;
 
 function formatLastSynced(iso: string | null): string {
   if (iso === null) {
@@ -47,10 +49,13 @@ export function DriveBackupRow({
       return;
     }
     onNotice(null);
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      onNotice('Backup file is larger than 50 MB.');
+      return;
+    }
     try {
       const summary = await onImportJson(await file.text());
       onNotice(`Imported backup (${summary.friendCount} friends, ${summary.noteCount} notes).`);
-      window.location.reload();
     } catch (error: unknown) {
       onNotice(error instanceof Error ? error.message : 'Could not import backup file.');
     }
@@ -106,7 +111,7 @@ export interface DriveSyncPopoverProps {
   onNotice: (message: string | null) => void;
 }
 
-/** Connected Google Drive sync details popover with plaintext disclosure and disconnect choices. */
+/** Connected Google Drive sync details popover with envelope disclosure and disconnect choices. */
 export function DriveSyncPopover({
   snapshot,
   isBusy,
@@ -119,6 +124,13 @@ export function DriveSyncPopover({
   onNotice,
 }: DriveSyncPopoverProps): ReactElement {
   const [showDisconnectChoices, setShowDisconnectChoices] = useState<boolean>(false);
+  const keepLocalBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (showDisconnectChoices) {
+      keepLocalBtnRef.current?.focus();
+    }
+  }, [showDisconnectChoices]);
 
   return (
     <div className={styles.popover} role="dialog" aria-label="Google Drive sync settings">
@@ -133,7 +145,8 @@ export function DriveSyncPopover({
 
       <p className={styles.popoverMeta}>
         Stored in Kith&apos;s hidden Google Drive <strong>appDataFolder</strong> (invisible in Drive
-        UI, isolated from other apps, wrapped in AES-256-GCM). {formatLastSynced(snapshot.lastSyncedAt)}.
+        UI, isolated from other apps, wrapped in per-file AES-256-GCM envelopes with a random key
+        in each envelope for passwordless sync). {formatLastSynced(snapshot.lastSyncedAt)}.
       </p>
 
       {snapshot.storageWarning !== null ? (
@@ -198,6 +211,7 @@ export function DriveSyncPopover({
           <div className={styles.disconnectBox}>
             <p className={styles.popoverMeta}>Keep local copy on this device or erase it?</p>
             <button
+              ref={keepLocalBtnRef}
               id="disconnect-keep-local-button"
               type="button"
               className={`btn btn-secondary ${styles.popoverActionBtn}`}

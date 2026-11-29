@@ -169,4 +169,35 @@ test.describe('PWA manifest icons and install prompt toast', () => {
       expect(overlapsHorizontally && overlapsVertically).toBe(false);
     }
   });
+
+  test('renders the requested friend from the offline service-worker shell', async ({
+    page,
+    context,
+  }) => {
+    await seedLocalJournal(page);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    // Reload once so the activated worker controls the page and caches the shell routes.
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null))
+      .toBe(true);
+
+    // Visit Maya online last so a stale implementation would have cached her page as the shell.
+    await page.goto('/friends/demo-friend-maya');
+    await expect(page.getByRole('heading', { level: 1, name: /Maya/ })).toBeVisible();
+
+    await context.setOffline(true);
+    try {
+      await page.goto('/friends/demo-friend-devon');
+      await expect(page.getByRole('heading', { level: 1, name: /Devon/ })).toBeVisible();
+      expect(new URL(page.url()).pathname).toBe('/friends/demo-friend-devon');
+
+      await page.goto('/friends/demo-friend-maya');
+      await expect(page.getByRole('heading', { level: 1, name: /Maya/ })).toBeVisible();
+    } finally {
+      await context.setOffline(false);
+    }
+  });
 });
