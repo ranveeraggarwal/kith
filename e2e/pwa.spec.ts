@@ -69,6 +69,7 @@ test.describe('PWA manifest icons and install prompt toast', () => {
     page,
   }) => {
     await page.goto('/');
+    await page.locator('#welcome-stay-local-button').click();
     await expect(page.locator('#pwa-install-toast')).toHaveCount(0);
 
     await page.evaluate(() => {

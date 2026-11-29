@@ -20,19 +20,55 @@ import {
 import { DriveCallbackBanner } from '@/components/drive-callback-banner';
 import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
+import { WelcomeModal } from '@/components/welcome-modal';
 import {
   getDriveSyncManager,
   getLocalJournalRepository,
   getRepository,
 } from '@/lib/data/get-repository';
+import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
 import { runTrackedMutation } from '@/lib/mutation-seq';
+import { getSafeLocalStorage } from '@/lib/pwa-install';
 import type { Friend, Note, SortMode, UpsertFriendInput } from '@/lib/types';
+import {
+  isWelcomeDismissed,
+  persistWelcomeDismissed,
+  shouldShowWelcomeModal,
+} from '@/lib/welcome-modal';
 
 import styles from './home.module.css';
 
 const subscribeNoop = (): (() => void) => () => {};
 const getServerSortMode = (): SortMode => 'recent';
+const getServerWelcomeDismissed = (): boolean => true;
+const readStoredWelcomeDismissed = (): boolean =>
+  isWelcomeDismissed(getSafeLocalStorage(window));
+
+const SERVER_SYNC_SNAPSHOT: SyncStateSnapshot = {
+  configured: false,
+  connected: false,
+  email: null,
+  sub: null,
+  status: 'local',
+  lastSyncedAt: null,
+  errorMessage: null,
+  hasPendingChanges: false,
+  accountConflict: null,
+  storageWarning: null,
+};
+
+function subscribeSync(listener: () => void): () => void {
+  return getDriveSyncManager().subscribe(listener);
+}
+
+function getClientSyncSnapshot(): SyncStateSnapshot {
+  return getDriveSyncManager().getSnapshot();
+}
+
+function getServerSyncSnapshot(): SyncStateSnapshot {
+  return SERVER_SYNC_SNAPSHOT;
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
@@ -43,6 +79,11 @@ export default function HomePage(): ReactElement {
   const repo = getRepository();
   const localRepo = getLocalJournalRepository();
   const syncManager = getDriveSyncManager();
+  const syncSnapshot = useSyncExternalStore(
+    subscribeSync,
+    getClientSyncSnapshot,
+    getServerSyncSnapshot,
+  );
 
   const [friends, setFriends] = useState<Friend[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -50,6 +91,12 @@ export default function HomePage(): ReactElement {
   const storedSortMode = useSyncExternalStore(subscribeNoop, readStoredSortMode, getServerSortMode);
   const [selectedSortMode, setSelectedSortMode] = useState<SortMode | null>(null);
   const sortMode: SortMode = selectedSortMode ?? storedSortMode;
+  const storedWelcomeDismissed = useSyncExternalStore(
+    subscribeNoop,
+    readStoredWelcomeDismissed,
+    getServerWelcomeDismissed,
+  );
+  const [welcomeDismissedNow, setWelcomeDismissedNow] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -124,6 +171,21 @@ export default function HomePage(): ReactElement {
     });
   }
 
+  function handleDismissWelcome(): void {
+    persistWelcomeDismissed(getSafeLocalStorage(window));
+    setWelcomeDismissedNow(true);
+  }
+
+  const isWelcomeModalOpen = shouldShowWelcomeModal({
+    isLoading,
+    loadError,
+    friendCount: friends.length,
+    noteCount: notes.length,
+    isDriveConnected: syncSnapshot.connected,
+    hasAccountConflict: syncSnapshot.accountConflict !== null,
+    isDismissed: welcomeDismissedNow || storedWelcomeDismissed,
+  });
+
   if (loadError !== null) {
     return (
       <>
@@ -190,7 +252,7 @@ export default function HomePage(): ReactElement {
           <DirectoryToolbar
             searchQuery={searchQuery}
             sortMode={sortMode}
-            isShortcutDisabled={isAddModalOpen}
+            isShortcutDisabled={isAddModalOpen || isWelcomeModalOpen}
             onSearchChange={setSearchQuery}
             onSelectSort={handleSelectSort}
           />
@@ -230,6 +292,8 @@ export default function HomePage(): ReactElement {
         onUploadAvatar={(blob, mimeType) => repo.uploadAvatar(blob, mimeType)}
         onDiscardAvatar={(url) => localRepo.discardStagedAvatarUrl(url)}
       />
+
+      <WelcomeModal isOpen={isWelcomeModalOpen} onDismiss={handleDismissWelcome} />
     </>
   );
 }
