@@ -167,12 +167,14 @@ describe('filterFriends', () => {
     expect(result.every((friend) => friend.matchedSnippet === null)).toBe(true);
   });
 
-  it('matches firstName, lastNameOrTag, and pinnedContext without setting a note snippet', () => {
+  it('matches firstName, lastNameOrTag without snippet and pinnedContext with Pinned: snippet', () => {
     expect(filterFriends(enriched, notes, 'design')[0].id).toBe('maya');
     expect(filterFriends(enriched, notes, 'design')[0].matchedSnippet).toBeNull();
 
     expect(filterFriends(enriched, notes, 'PEANUT')[0].id).toBe('maya');
-    expect(filterFriends(enriched, notes, 'PEANUT')[0].matchedSnippet).toBeNull();
+    expect(filterFriends(enriched, notes, 'PEANUT')[0].matchedSnippet).toBe(
+      'Pinned: Partner: Sam · Peanut allergy',
+    );
   });
 
   it('matches inside note contentText and produces a clean single-line snippet from the newest matching note', () => {

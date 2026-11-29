@@ -1,6 +1,6 @@
 /**
  * @fileoverview IndexedDB transaction helpers for avatar binaries, sync
- * metadata, and full local wipe used by `LocalJournalDb`.
+ * metadata, account isolation, and full local wipe used by `LocalJournalDb`.
  */
 
 import {
@@ -20,6 +20,8 @@ import type {
   StoredFriend,
   SyncMetaRecord,
 } from '@/lib/drive/journal-types';
+
+const STAGED_AVATAR_GRACE_MS = 300_000;
 
 /** Wraps a `SyncMetaRecord` with its fixed primary key for `META_STORE`. */
 export function toStoredMetaRow(meta: SyncMetaRecord): StoredMetaRow {
@@ -60,7 +62,7 @@ export async function idbResetAvatarDriveLinks(db: IDBDatabase): Promise<void> {
 /** Batch-reads avatar records in a single `readonly` IndexedDB transaction. */
 export async function idbGetAvatarsByKeys(
   db: IDBDatabase,
-  keys: readonly string[],
+  keys: ReadonlyArray<string>,
 ): Promise<Map<string, StoredAvatarRecord>> {
   const tx = db.transaction(AVATARS_STORE, 'readonly');
   const store = tx.objectStore(AVATARS_STORE);
@@ -77,20 +79,42 @@ export async function idbGetAvatarsByKeys(
   return result;
 }
 
-/** Deletes cached avatar blobs not present in `referencedKeys` in one transaction. */
+/**
+ * Atomically deletes unreferenced cached avatar blobs in 1 `readwrite` TX
+ * across `[FRIENDS_STORE, AVATARS_STORE]`, sparing recently staged dirty uploads.
+ */
 export async function idbGcUnreferencedAvatars(
   db: IDBDatabase,
-  referencedKeys: ReadonlySet<string>,
+  nowMs: number = Date.now(),
 ): Promise<string[]> {
-  const tx = db.transaction(AVATARS_STORE, 'readwrite');
-  const store = tx.objectStore(AVATARS_STORE);
-  const all = await idbRequest<StoredAvatarRecord[]>(store.getAll());
-  const removed: string[] = [];
-  for (const record of all) {
-    if (!referencedKeys.has(record.key)) {
-      store.delete(record.key);
-      removed.push(record.key);
+  const tx = db.transaction([FRIENDS_STORE, AVATARS_STORE], 'readwrite');
+  const fStore = tx.objectStore(FRIENDS_STORE);
+  const aStore = tx.objectStore(AVATARS_STORE);
+  const [friends, avatars] = await Promise.all([
+    idbRequest<StoredFriend[]>(fStore.getAll()),
+    idbRequest<StoredAvatarRecord[]>(aStore.getAll()),
+  ]);
+  const liveKeys = new Set<string>();
+  for (const friend of friends) {
+    if (friend.avatarKey !== null) {
+      liveKeys.add(friend.avatarKey);
     }
+  }
+  const removed: string[] = [];
+  for (const record of avatars) {
+    if (liveKeys.has(record.key)) {
+      continue;
+    }
+    const isFreshStaged =
+      record.dirty &&
+      record.driveFileId === null &&
+      typeof record.stagedAtMs === 'number' &&
+      nowMs - record.stagedAtMs < STAGED_AVATAR_GRACE_MS;
+    if (isFreshStaged) {
+      continue;
+    }
+    aStore.delete(record.key);
+    removed.push(record.key);
   }
   await idbTransactionComplete(tx);
   return removed;
@@ -124,6 +148,64 @@ export async function idbClearDirtyIfSeqEquals(
   store.put(toStoredMetaRow(next));
   await idbTransactionComplete(tx);
   return next;
+}
+
+/** Clears prior-account tombstones and orphan metadata in one `readwrite` TX. */
+export async function idbClearLocalTombstoneMetadata(db: IDBDatabase): Promise<void> {
+  const tx = db.transaction([TOMBSTONES_STORE, META_STORE], 'readwrite');
+  tx.objectStore(TOMBSTONES_STORE).clear();
+  const metaStore = tx.objectStore(META_STORE);
+  const meta = normalizeSyncMeta(await idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)));
+  metaStore.put(
+    toStoredMetaRow({
+      ...meta,
+      tombstonePrunedBefore: null,
+      pendingAvatarDeletes: [],
+    }),
+  );
+  await idbTransactionComplete(tx);
+}
+
+/** Prepares local data for merging into a different Google Drive account. */
+export async function idbPrepareAccountMerge(db: IDBDatabase): Promise<void> {
+  const tx = db.transaction(
+    [FRIENDS_STORE, TOMBSTONES_STORE, AVATARS_STORE, META_STORE],
+    'readwrite',
+  );
+  const fStore = tx.objectStore(FRIENDS_STORE);
+  const aStore = tx.objectStore(AVATARS_STORE);
+  const metaStore = tx.objectStore(META_STORE);
+  const [friends, avatars, rawMeta] = await Promise.all([
+    idbRequest<StoredFriend[]>(fStore.getAll()),
+    idbRequest<StoredAvatarRecord[]>(aStore.getAll()),
+    idbRequest<StoredMetaRow | undefined>(metaStore.get(META_KEY)),
+  ]);
+  tx.objectStore(TOMBSTONES_STORE).clear();
+  for (const friend of friends) {
+    if (friend.avatarDriveFileId !== null) {
+      fStore.put({ ...friend, avatarDriveFileId: null });
+    }
+  }
+  for (const avatar of avatars) {
+    aStore.put({ ...avatar, driveFileId: null, dirty: true });
+  }
+  const meta = normalizeSyncMeta(rawMeta);
+  metaStore.put(
+    toStoredMetaRow({
+      ...meta,
+      folderId: null,
+      avatarsFolderId: null,
+      journalFileId: null,
+      lastSyncedAt: null,
+      lastSyncedLocalAt: null,
+      tombstonePrunedBefore: null,
+      pendingAvatarDeletes: [],
+      missingAvatarDriveIds: [],
+      dirty: true,
+      localWriteSeq: meta.localWriteSeq + 1,
+    }),
+  );
+  await idbTransactionComplete(tx);
 }
 
 /** Atomically clears all 5 IndexedDB object stores for full local wipe. */

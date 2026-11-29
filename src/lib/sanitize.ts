@@ -224,15 +224,31 @@ export function sanitizeNoteHtml(rawHtml: string): string {
  * @param sanitizedHtml Sanitized note HTML string.
  * @returns Plain text with decoded entities and collapsed whitespace.
  */
+const NUMERIC_ENTITY_PATTERN = /&#(\d+);|&#x([0-9a-f]+);/gi;
+
+function decodeNumericEntity(match: string, dec?: string, hex?: string): string {
+  const codePoint = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex ?? '', 16);
+  if (
+    !Number.isFinite(codePoint) ||
+    codePoint < 0x20 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
+    return match;
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 export function htmlToPlainText(sanitizedHtml: string): string {
   if (sanitizedHtml.length === 0) {
     return '';
   }
   const withSpacing = sanitizedHtml.replace(BLOCK_BREAK_PATTERN, ' ');
   const withoutTags = withSpacing.replace(/<[^>]*>/g, '');
-  const decoded = withoutTags.replace(ENTITY_PATTERN, (entity: string): string => {
+  const decodedNamed = withoutTags.replace(ENTITY_PATTERN, (entity: string): string => {
     return HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity;
   });
+  const decoded = decodedNamed.replace(NUMERIC_ENTITY_PATTERN, decodeNumericEntity);
   return decoded.replace(/\s+/g, ' ').trim();
 }
 

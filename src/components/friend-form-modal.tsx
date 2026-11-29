@@ -8,6 +8,7 @@
 import { X } from 'lucide-react';
 import type { FormEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { FriendFormDraftState } from '@/components/discard-changes-bar';
 import {
@@ -248,11 +249,11 @@ function FriendFormModalContent(
 
 /** Renders a modal form for adding or editing a friend with deferred avatar upload. */
 export function FriendFormModal(props: FriendFormModalProps): ReactElement | null {
-  if (!props.isOpen) {
+  if (!props.isOpen || typeof document === 'undefined') {
     return null;
   }
   const initialFriend = props.initialFriend ?? null;
-  return (
+  return createPortal(
     <FriendFormModalContent
       key={initialFriend?.id ?? 'new'}
       initialFriend={initialFriend}
@@ -260,6 +261,7 @@ export function FriendFormModal(props: FriendFormModalProps): ReactElement | nul
       onSubmit={props.onSubmit}
       onUploadAvatar={props.onUploadAvatar}
       onDiscardAvatar={props.onDiscardAvatar}
-    />
+    />,
+    document.body,
   );
 }

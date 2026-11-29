@@ -44,9 +44,14 @@ export class AvatarBlobUrlCache {
   private readonly urlByKey = new Map<string, string>();
   private readonly metaByUrl = new Map<string, AvatarUrlMeta>();
   private readonly pendingByKey = new Map<string, Promise<string | null>>();
+  private readonly epochByKey = new Map<string, number>();
 
   constructor(db: LocalJournalDb) {
     this.db = db;
+  }
+
+  private bumpEpoch(key: string): void {
+    this.epochByKey.set(key, (this.epochByKey.get(key) ?? 0) + 1);
   }
 
   /** Registers an already-loaded avatar record and returns its stable `blob:` URL. */
@@ -79,27 +84,41 @@ export class AvatarBlobUrlCache {
     if (inFlight !== undefined) {
       return inFlight;
     }
+    const startedEpoch = this.epochByKey.get(avatarKey) ?? 0;
     const task = this.db
       .getAvatar(avatarKey)
-      .then((stored) => (stored !== null ? this.register(stored) : null))
+      .then((stored) => {
+        if (stored === null || (this.epochByKey.get(avatarKey) ?? 0) !== startedEpoch) {
+          return null;
+        }
+        return this.register(stored);
+      })
       .finally(() => {
-        this.pendingByKey.delete(avatarKey);
+        if (this.pendingByKey.get(avatarKey) === task) {
+          this.pendingByKey.delete(avatarKey);
+        }
       });
     this.pendingByKey.set(avatarKey, task);
     return task;
   }
 
   /** Hydrates all uncached keys in a single batched IndexedDB read. */
-  async hydrateBatch(keys: readonly (string | null)[]): Promise<void> {
+  async hydrateBatch(keys: ReadonlyArray<string | null>): Promise<void> {
     const missingKeys = keys.filter(
       (key): key is string => key !== null && !this.urlByKey.has(key),
     );
     if (missingKeys.length === 0) {
       return;
     }
+    const epochAtStart = new Map<string, number>();
+    for (const key of missingKeys) {
+      epochAtStart.set(key, this.epochByKey.get(key) ?? 0);
+    }
     const fetched = await this.db.getAvatarsByKeys(missingKeys);
     for (const record of fetched.values()) {
-      this.register(record);
+      if ((this.epochByKey.get(record.key) ?? 0) === epochAtStart.get(record.key)) {
+        this.register(record);
+      }
     }
   }
 
@@ -120,6 +139,8 @@ export class AvatarBlobUrlCache {
     if (avatarKey === null) {
       return;
     }
+    this.bumpEpoch(avatarKey);
+    this.pendingByKey.delete(avatarKey);
     const existingUrl = this.urlByKey.get(avatarKey);
     if (existingUrl !== undefined) {
       this.urlByKey.delete(avatarKey);
@@ -141,6 +162,8 @@ export class AvatarBlobUrlCache {
   reconcile(activeKeys: ReadonlySet<string>): void {
     for (const [key, url] of Array.from(this.urlByKey.entries())) {
       if (!activeKeys.has(key)) {
+        this.bumpEpoch(key);
+        this.pendingByKey.delete(key);
         this.urlByKey.delete(key);
         this.metaByUrl.delete(url);
         revokeBlobUrlDeferred(url);

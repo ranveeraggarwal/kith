@@ -106,6 +106,7 @@ export default function FriendDetailPage(): ReactElement {
       <>
         <AppHeader />
         <main className="journal-shell">
+          <h1 className="sr-only">Friend Timeline</h1>
           <div className="loading-shell" role="status" aria-live="polite">
             Loading friend timeline…
           </div>

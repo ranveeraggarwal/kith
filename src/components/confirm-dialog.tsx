@@ -7,6 +7,7 @@
 
 import type { ReactElement } from 'react';
 import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 import { useModalDialog } from '@/lib/use-modal-dialog';
 
@@ -54,7 +55,7 @@ export function ConfirmDialog({
     containerRef: sheetRef,
   });
 
-  if (!isOpen) {
+  if (!isOpen || typeof document === 'undefined') {
     return null;
   }
 
@@ -73,7 +74,7 @@ export function ConfirmDialog({
   const confirmClass = isDestructive ? 'btn btn-danger' : 'btn btn-primary';
   const busyLabel = isDestructive ? 'Deleting…' : 'Working…';
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop"
       role="presentation"
@@ -128,6 +129,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

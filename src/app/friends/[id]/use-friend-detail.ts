@@ -66,10 +66,15 @@ export function useFriendDetail(friendId: string): UseFriendDetailResult {
           repo.getFriendById(friendId),
           repo.listNotesForFriend(friendId),
         ]);
-        if (!isCancelled && mutationSeqRef.current === startedAtSeq) {
-          setFriend(loadedFriend);
-          setNotes(loadedNotes);
+        if (isCancelled) {
+          return;
         }
+        if (mutationSeqRef.current !== startedAtSeq) {
+          setLoadAttempt((attempt) => attempt + 1);
+          return;
+        }
+        setFriend(loadedFriend);
+        setNotes(loadedNotes);
       } catch (error: unknown) {
         if (!isCancelled) {
           setLoadError(toErrorMessage(error, 'Could not load this friend profile.'));

@@ -10,8 +10,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   background-color: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
@@ -27,6 +27,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-width: 44px;
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--border-subtle);
@@ -156,7 +157,7 @@
 .backupBtn {
   justify-content: center;
   font-size: 0.78rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 8px;
 }
 

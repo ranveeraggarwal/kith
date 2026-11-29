@@ -49,6 +49,18 @@ export interface StorageWriter {
 }
 
 /**
+ * Safely returns `window.localStorage` or `null` when storage access throws
+ * `SecurityError` in sandboxed or private-browsing contexts.
+ */
+export function getSafeLocalStorage(win: Window): Storage | null {
+  try {
+    return win.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Runtime type guard validating that a DOM `Event` implements the
  * `BeforeInstallPromptEvent` contract.
  */

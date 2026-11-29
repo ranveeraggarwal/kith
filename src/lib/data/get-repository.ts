@@ -26,9 +26,15 @@ function ensureSingletons(): {
   }
   if (cachedRepository === null) {
     const manager = cachedSyncManager;
-    const repo = new LocalJournalRepository(cachedDb, () => {
-      manager.scheduleSync();
-    });
+    const repo = new LocalJournalRepository(
+      cachedDb,
+      () => {
+        manager.scheduleSync();
+      },
+      (activeAvatarKeys) => {
+        manager.notifyLocalImport(activeAvatarKeys);
+      },
+    );
     manager.onRemoteDataUpdated((activeAvatarKeys) => {
       if (activeAvatarKeys !== undefined) {
         repo.reconcileAvatarUrlCache(activeAvatarKeys);

@@ -191,6 +191,9 @@ export function getAvatarSwatch(friendId: string): AvatarPaletteSwatch {
 export async function resizeAvatarImage(
   file: File,
 ): Promise<{ blob: Blob; mimeType: string }> {
+  if (file.type === 'image/svg+xml') {
+    throw new Error('SVG files are not supported. Please choose a JPG, PNG, or WebP image.');
+  }
   if (!file.type.startsWith('image/')) {
     throw new Error('Please choose an image file (JPG, PNG, or WebP).');
   }
@@ -202,36 +205,4 @@ export async function resizeAvatarImage(
   }
   const image = await loadImageFromFile(file);
   return encodeAvatarImage(image);
-}
-
-/**
- * Converts a Blob into a base64 Data URL string suitable for offline Local
- * Preview Mode avatar persistence.
- *
- * @param blob Image or binary Blob to encode.
- * @returns Base64-encoded Data URL string.
- */
-export async function blobToDataUrl(blob: Blob): Promise<string> {
-  if (typeof FileReader !== 'undefined') {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          resolve(reader.result);
-        } else {
-          reject(new Error('FileReader did not produce a Data URL string.'));
-        }
-      };
-      reader.onerror = () => reject(new Error('Failed to read Blob as a Data URL.'));
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 1) {
-    binary += String.fromCharCode(bytes[index]);
-  }
-  const mimeType = blob.type || 'application/octet-stream';
-  return `data:${mimeType};base64,${btoa(binary)}`;
 }

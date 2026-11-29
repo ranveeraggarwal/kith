@@ -4,12 +4,15 @@
  */
 
 import type { LocalJournalDb } from '@/lib/data/local-journal-db';
+import { DriveUnauthorizedError } from '@/lib/drive/drive-http';
 import {
   downloadDriveAvatar,
-  downloadDriveJournalRevision,
-  listDriveJournalRevisionIds,
   uploadDriveAvatar,
 } from '@/lib/drive/drive-media-api';
+import {
+  downloadDriveJournalRevision,
+  listDriveJournalRevisionIds,
+} from '@/lib/drive/drive-revisions-api';
 import type { JournalSnapshot } from '@/lib/drive/journal-types';
 
 const AVATAR_DOWNLOAD_CONCURRENCY = 4;
@@ -27,7 +30,6 @@ export async function uploadAndLinkDirtyAvatars(
   );
   const avatarByKey = new Map(avatars.map((item) => [item.key, item]));
 
-  // Reconcile any friends whose avatar was already uploaded in an earlier partial run.
   const backfillMap = new Map<string, string>();
   for (const friend of snapshot.friends) {
     if (friend.avatarKey !== null && friend.avatarDriveFileId === null) {
@@ -100,7 +102,7 @@ export async function downloadMissingAvatarsBounded(
         const downloaded = await downloadDriveAvatar(
           accessToken,
           friend.avatarDriveFileId,
-          friend.avatarMimeType,
+          friend.avatarKey,
           fetchImpl,
           signal,
         );
@@ -117,7 +119,7 @@ export async function downloadMissingAvatarsBounded(
           downloadedAny = true;
         }
       } catch (error: unknown) {
-        if (signal?.aborted) {
+        if (signal?.aborted || error instanceof DriveUnauthorizedError) {
           throw error;
         }
       }
@@ -148,14 +150,10 @@ export async function reconcileSkippedRevisions(
   }
   const startIdx = previousHeadRevisionId !== null ? revisionIds.indexOf(previousHeadRevisionId) : -1;
   const endIdx = newHeadRevisionId !== null ? revisionIds.indexOf(newHeadRevisionId) : revisionIds.length - 1;
-  if (startIdx >= 0 && endIdx >= 0 && endIdx <= startIdx + 1) {
-    // No intervening content revision exists (Drive incremented `version` for internal metadata only).
+  if (startIdx < 0 || endIdx <= startIdx + 1) {
     return null;
   }
-  const skippedIds =
-    startIdx >= 0 && endIdx > startIdx + 1
-      ? revisionIds.slice(startIdx + 1, endIdx)
-      : revisionIds.slice(-3, -1);
+  const skippedIds = revisionIds.slice(startIdx + 1, endIdx);
   if (skippedIds.length === 0) {
     return null;
   }

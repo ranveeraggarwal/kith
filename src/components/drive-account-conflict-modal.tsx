@@ -8,6 +8,7 @@
 
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { AccountConflictInfo } from '@/lib/drive/journal-types';
 import { useModalDialog } from '@/lib/use-modal-dialog';
@@ -26,7 +27,7 @@ export function DriveAccountConflictModal({
   conflict,
   onResolve,
   onDisconnect,
-}: DriveAccountConflictModalProps): ReactElement {
+}: DriveAccountConflictModalProps): ReactElement | null {
   const [isBusy, setIsBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -35,6 +36,7 @@ export function DriveAccountConflictModal({
   useModalDialog({
     isOpen: true,
     disabled: isBusy,
+    disableEscape: true,
     onClose: () => {
       if (!isBusy) {
         void onDisconnect();
@@ -56,10 +58,14 @@ export function DriveAccountConflictModal({
     }
   }
 
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
   const isAccountSwitch = conflict.previousEmail !== null && conflict.previousEmail !== conflict.newEmail;
   const itemSummary = `${conflict.localFriendCount} ${conflict.localFriendCount === 1 ? 'friend' : 'friends'} and ${conflict.localNoteCount} ${conflict.localNoteCount === 1 ? 'note' : 'notes'}`;
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" role="presentation">
       <div
         ref={dialogRef}
@@ -121,6 +127,7 @@ export function DriveAccountConflictModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

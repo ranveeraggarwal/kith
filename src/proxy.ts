@@ -78,6 +78,6 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 /** Route matcher excluding Next.js internals, icons, and web manifest. */
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|apple-icon\\.png|manifest\\.webmanifest|icons/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|apple-icon\\.png|manifest\\.webmanifest|sw\\.js|icons/).*)',
   ],
 };

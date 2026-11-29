@@ -227,7 +227,12 @@ export function buildMultipartBody(
   mediaBytes: Uint8Array,
   mediaMimeType: string,
 ): { body: Blob; contentType: string } {
-  const boundary = `kith-boundary-${Date.now().toString(16)}`;
+  const random = new Uint8Array(12);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(random);
+  }
+  const hex = Array.from(random, (b) => b.toString(16).padStart(2, '0')).join('');
+  const boundary = `kith-boundary-${hex}`;
   const preamble =
     `--${boundary}\r\n` +
     'Content-Type: application/json; charset=UTF-8\r\n\r\n' +

@@ -130,6 +130,7 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    "worker-src 'self'",
   ];
 
   if (!options.isDev && options.upgradeInsecure === true) {
