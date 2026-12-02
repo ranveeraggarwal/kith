@@ -79,9 +79,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>What is this thing?</h3>
               <p className={styles.sectionDesc}>
-                A personal journal for keeping up with the people you care about. Write down life
-                updates after a hangout, pin the important stuff, and skim it before you meet
-                again.
+                A little notebook for your friends. Jot down what&apos;s new after a hangout so
+                you remember it next time.
               </p>
             </div>
           </li>
@@ -93,9 +92,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>How does it work?</h3>
               <p className={styles.sectionDesc}>
-                Everything stays right in your browser. There&apos;s no account, no central
-                database, and it works offline. You can also export or import a backup file
-                anytime from the top bar.
+                Saved right in your browser. No account needed, works offline, and you can export
+                a backup anytime.
               </p>
             </div>
           </li>
@@ -107,9 +105,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>How does sync work?</h3>
               <p className={styles.sectionDesc}>
-                Connect Google Drive to keep your notes in sync across devices. Kith saves an
-                encrypted copy in a hidden folder inside your own Drive. Nothing is ever stored on
-                our server.
+                Connect Google Drive to sync across devices. Your notes stay encrypted in a hidden
+                folder in your own Drive.
               </p>
             </div>
           </li>
@@ -121,9 +118,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>Want to self-host it?</h3>
               <p className={styles.sectionDesc}>
-                Don&apos;t want to trust someone else&apos;s hosted copy? Totally fair. Kith is
-                open source, so you can grab the code on GitHub and host your own copy on Vercel
-                in a few minutes.
+                Rather run your own copy? Grab the code on GitHub and deploy it on Vercel in
+                minutes.
               </p>
               <a
                 id="info-github-link"
