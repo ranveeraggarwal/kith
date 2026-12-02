@@ -6,11 +6,12 @@
 
 'use client';
 
-import { Cloud, HardDrive, ShieldCheck, X } from 'lucide-react';
+import { Cloud, HardDrive, ShieldCheck } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BottomSheetHandle } from '@/components/bottom-sheet-handle';
 import { buildGoogleConnectPath } from '@/lib/auth/redirect';
 import { getDriveSyncManager } from '@/lib/data/get-repository';
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
@@ -90,6 +91,8 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
         aria-modal="true"
         aria-labelledby="welcome-modal-title"
       >
+        <BottomSheetHandle sheetRef={sheetRef} onDismiss={onDismiss} />
+
         <div className={styles.headerRow}>
           <div className={styles.titleLockup}>
             <p className={styles.eyebrow}>Hey there</p>
@@ -97,15 +100,6 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
               Welcome to Kith
             </h2>
           </div>
-          <button
-            id="welcome-close-button"
-            type="button"
-            className="icon-btn"
-            onClick={onDismiss}
-            aria-label="Close welcome modal"
-          >
-            <X size={20} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
 
         <p className={styles.intro}>

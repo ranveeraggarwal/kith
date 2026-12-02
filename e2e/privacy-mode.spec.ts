@@ -64,15 +64,27 @@ test.describe('Display-layer privacy mode toggle', () => {
     await page.locator('#friend-search-input').fill('Alex');
     await expect(page.locator('ul[aria-label="Friends directory"] > li')).toHaveCount(1);
 
-    // Verify toggle touch target and turn privacy mode ON.
+    // Verify toggle touch target, capture main layout position, and turn privacy mode ON.
     const privacyToggle = page.locator('#privacy-toggle-button');
     await assertTouchTargets(page, ['#privacy-toggle-button']);
     await expect(privacyToggle).toHaveAttribute('aria-pressed', 'false');
+    const mainTopBefore = (await page.locator('main').boundingBox())?.y ?? 0;
 
     await privacyToggle.click();
     await expect(privacyToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#privacy-readonly-hint')).toBeVisible();
+    const privacyHint = page.locator('#privacy-readonly-hint');
+    await expect(privacyHint).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // Toggling privacy mode must not shift page layout, and banner sits at the bottom.
+    const mainTopAfter = (await page.locator('main').boundingBox())?.y ?? 0;
+    expect(Math.abs(mainTopAfter - mainTopBefore)).toBeLessThanOrEqual(1);
+    const viewport = page.viewportSize();
+    const hintBox = await privacyHint.boundingBox();
+    expect(hintBox).not.toBeNull();
+    if (viewport !== null && hintBox !== null) {
+      expect(hintBox.y).toBeGreaterThan(viewport.height * 0.75);
+    }
 
     // Verify search is disabled and pre-existing query is hidden (all 5 friends shown).
     const searchInput = page.locator('#friend-search-input');

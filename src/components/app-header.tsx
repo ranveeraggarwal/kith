@@ -23,22 +23,24 @@ export function AppHeader(): ReactElement {
   const { isPrivacyMode } = usePrivacyMode();
 
   return (
-    <header className={styles.header}>
-      <div className={styles.headerInner}>
-        <Link href="/" className={styles.brandLink} aria-label="Kith home">
-          <span className={styles.brandLockup}>
-            <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
-            <span className={styles.brandTagline}>Relationship journal</span>
-          </span>
-        </Link>
+    <>
+      <header className={styles.header}>
+        <div className={styles.headerInner}>
+          <Link href="/" className={styles.brandLink} aria-label="Kith home">
+            <span className={styles.brandLockup}>
+              <span className={`serif-heading ${styles.brandWordmark}`}>Kith</span>
+              <span className={styles.brandTagline}>Relationship journal</span>
+            </span>
+          </Link>
 
-        <nav className={styles.actions} aria-label="Sync and display">
-          <PrivacyToggle />
-          <DriveSyncControl />
-          <InfoButton />
-          <ThemeToggle />
-        </nav>
-      </div>
+          <nav className={styles.actions} aria-label="Sync and display">
+            <PrivacyToggle />
+            <DriveSyncControl />
+            <InfoButton />
+            <ThemeToggle />
+          </nav>
+        </div>
+      </header>
 
       {isPrivacyMode ? (
         <div className={styles.privacyBanner}>
@@ -51,6 +53,6 @@ export function AppHeader(): ReactElement {
           </p>
         </div>
       ) : null}
-    </header>
+    </>
   );
 }

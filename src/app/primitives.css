@@ -182,14 +182,34 @@
   animation: sheet-slide-up 180ms ease-out;
 }
 
-.modal-sheet::before {
-  content: '';
+.modal-sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: -14px -20px 6px;
+  padding: 12px 20px 10px;
+  min-height: 36px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.modal-sheet-handle:active {
+  cursor: grabbing;
+}
+
+.modal-sheet-handle-bar {
   display: block;
   width: 36px;
   height: 4px;
-  margin: 0 auto 14px;
   border-radius: var(--radius-pill);
   background-color: var(--border-strong);
+  transition: background-color 140ms ease, width 140ms ease;
+}
+
+.modal-sheet-handle:active .modal-sheet-handle-bar {
+  width: 44px;
+  background-color: var(--ink-muted);
 }
 
 @media (min-width: 640px) {
@@ -206,7 +226,7 @@
     animation: modal-fade-in 160ms ease-out;
   }
 
-  .modal-sheet::before {
+  .modal-sheet-handle {
     display: none;
   }
 }

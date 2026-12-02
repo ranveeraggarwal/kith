@@ -21,7 +21,8 @@ test.describe('First-time user welcome modal', () => {
     await expect(modal).toContainText('Stays on your device');
 
     await assertNoHorizontalOverflow(page);
-    await assertTouchTargets(page, ['#welcome-stay-local-button', '#welcome-close-button']);
+    await expect(page.locator('#welcome-close-button')).toHaveCount(0);
+    await assertTouchTargets(page, ['#welcome-stay-local-button']);
 
     await page.locator('#welcome-stay-local-button').click();
     await expect(modal).toHaveCount(0);
@@ -56,10 +57,10 @@ test.describe('First-time user welcome modal', () => {
     await expect(page.locator('#welcome-stay-local-button')).toBeVisible();
 
     await assertNoHorizontalOverflow(page);
+    await expect(page.locator('#welcome-close-button')).toHaveCount(0);
     await assertTouchTargets(page, [
       '#welcome-connect-drive-button',
       '#welcome-stay-local-button',
-      '#welcome-close-button',
     ]);
 
     await page.locator('#welcome-stay-local-button').click();
@@ -88,7 +89,38 @@ test.describe('First-time user welcome modal', () => {
     await expect(githubLink).toHaveAttribute('href', 'https://github.com/ranveeraggarwal/kith');
 
     await assertNoHorizontalOverflow(page);
-    await assertTouchTargets(page, ['#info-close-button', '#info-done-button']);
+    await expect(page.locator('#info-close-button')).toHaveCount(0);
+    await assertTouchTargets(page, ['#info-done-button']);
+
+    // On mobile viewports, dragging the sheet handle downward dismisses the sheet.
+    const viewport = page.viewportSize();
+    if (viewport !== null && viewport.width < 640) {
+      const handle = infoModal.locator('[data-sheet-handle="true"]');
+      await expect(handle).toBeVisible();
+      const box = await handle.boundingBox();
+      expect(box).not.toBeNull();
+      if (box !== null) {
+        const startX = box.x + box.width / 2;
+        const startY = box.y + box.height / 2;
+        // Small drag should snap back without closing.
+        await page.mouse.move(startX, startY);
+        await page.mouse.down();
+        await page.mouse.move(startX, startY + 20, { steps: 6 });
+        await page.mouse.up();
+        await expect(infoModal).toBeVisible();
+
+        // Full downward drag should dismiss the bottom sheet.
+        await page.mouse.move(startX, startY);
+        await page.mouse.down();
+        await page.mouse.move(startX, startY + 160, { steps: 10 });
+        await page.mouse.up();
+        await expect(infoModal).toHaveCount(0);
+      }
+
+      // Re-open and confirm the Got it button also closes it.
+      await page.locator('#info-button').click();
+      await expect(infoModal).toBeVisible();
+    }
 
     await page.locator('#info-done-button').click();
     await expect(infoModal).toHaveCount(0);
