@@ -16,6 +16,7 @@ import {
   getFriendSubmitLabel, isFriendFormDirty,
 } from '@/components/discard-changes-bar';
 import { FriendAvatarPicker } from '@/components/friend-avatar-picker';
+import { usePrivacyMode } from '@/components/privacy-context';
 import type { Friend, UpsertFriendInput } from '@/lib/types';
 import { useModalDialog } from '@/lib/use-modal-dialog';
 import {
@@ -249,7 +250,8 @@ function FriendFormModalContent(
 
 /** Renders a modal form for adding or editing a friend with deferred avatar upload. */
 export function FriendFormModal(props: FriendFormModalProps): ReactElement | null {
-  if (!props.isOpen || typeof document === 'undefined') {
+  const { isPrivacyMode } = usePrivacyMode();
+  if (!props.isOpen || isPrivacyMode || typeof document === 'undefined') {
     return null;
   }
   const initialFriend = props.initialFriend ?? null;

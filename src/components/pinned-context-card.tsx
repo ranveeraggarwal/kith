@@ -10,6 +10,7 @@ import { Pencil, Pin, Plus } from 'lucide-react';
 import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 
+import { PRIVACY_READONLY_HINT, scrambleText } from '@/lib/privacy-scramble';
 import { MAX_PINNED_CONTEXT_LENGTH, validatePinnedContext } from '@/lib/validation';
 
 import styles from './pinned-context-card.module.css';
@@ -17,6 +18,7 @@ import styles from './pinned-context-card.module.css';
 /** Props for the PinnedContextCard component. */
 export interface PinnedContextCardProps {
   pinnedContext: string;
+  isPrivacyMode?: boolean;
   onSave: (nextPinnedContext: string) => Promise<void>;
 }
 
@@ -25,6 +27,7 @@ export interface PinnedContextCardProps {
  */
 export function PinnedContextCard({
   pinnedContext,
+  isPrivacyMode = false,
   onSave,
 }: PinnedContextCardProps): ReactElement {
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -34,6 +37,9 @@ export function PinnedContextCard({
   const isSubmittingRef = useRef<boolean>(false);
 
   const handleStartEdit = (): void => {
+    if (isPrivacyMode) {
+      return;
+    }
     setDraftText(pinnedContext);
     setErrorMessage(null);
     setIsEditing(true);
@@ -49,7 +55,7 @@ export function PinnedContextCard({
   };
 
   const saveDraftContext = async (): Promise<void> => {
-    if (isSubmittingRef.current || isSaving) {
+    if (isPrivacyMode || isSubmittingRef.current || isSaving) {
       return;
     }
     let validatedContext: string;
@@ -98,6 +104,9 @@ export function PinnedContextCard({
   };
 
   const handleBodyClick = (): void => {
+    if (isPrivacyMode) {
+      return;
+    }
     const selection = window.getSelection();
     if (selection !== null && selection.toString().length > 0) {
       return;
@@ -105,7 +114,7 @@ export function PinnedContextCard({
     handleStartEdit();
   };
 
-  if (isEditing) {
+  if (isEditing && !isPrivacyMode) {
     return (
       <section
         id="pinned-context-card"
@@ -173,6 +182,9 @@ export function PinnedContextCard({
         <button
           type="button"
           className={styles.emptyPrompt}
+          disabled={isPrivacyMode}
+          title={isPrivacyMode ? PRIVACY_READONLY_HINT : undefined}
+          aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
           onClick={handleStartEdit}
         >
           <Plus
@@ -186,6 +198,11 @@ export function PinnedContextCard({
       </section>
     );
   }
+
+  const displayText = isPrivacyMode ? scrambleText(pinnedContext) : pinnedContext;
+  const bodyClassName = isPrivacyMode
+    ? `${styles.bodyText} ${styles.bodyTextReadOnly}`
+    : styles.bodyText;
 
   return (
     <section
@@ -201,6 +218,9 @@ export function PinnedContextCard({
         <button
           type="button"
           className={`btn btn-ghost ${styles.editButton}`}
+          disabled={isPrivacyMode}
+          title={isPrivacyMode ? PRIVACY_READONLY_HINT : undefined}
+          aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
           onClick={handleStartEdit}
         >
           <Pencil size={14} strokeWidth={1.9} aria-hidden="true" />
@@ -208,8 +228,8 @@ export function PinnedContextCard({
         </button>
       </div>
 
-      <p className={styles.bodyText} onClick={handleBodyClick}>
-        {pinnedContext}
+      <p className={bodyClassName} onClick={handleBodyClick}>
+        {displayText}
       </p>
     </section>
   );

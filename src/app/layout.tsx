@@ -9,6 +9,7 @@ import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
+import { PrivacyProvider } from '@/components/privacy-context';
 import { PwaInstallToast } from '@/components/pwa-install-toast';
 import { ServiceWorkerRegistrar } from '@/components/service-worker-registrar';
 
@@ -102,7 +103,7 @@ export default async function RootLayout({
       <body>
         <div className="paper-grain" aria-hidden="true" />
         <div className="app-root">
-          {children}
+          <PrivacyProvider>{children}</PrivacyProvider>
           <PwaInstallToast />
           <ServiceWorkerRegistrar />
           {isVercelRuntime ? <Analytics /> : null}

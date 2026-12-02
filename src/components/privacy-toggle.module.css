@@ -1,0 +1,13 @@
+/* Active highlight styles for the top-bar privacy mode toggle button. */
+
+.active {
+  background-color: var(--accent-sage-bg);
+  border-color: var(--border-strong);
+  color: var(--accent-sage-ink);
+}
+
+.active:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-surface));
+  border-color: var(--accent-primary);
+  color: var(--accent-sage-ink);
+}

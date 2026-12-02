@@ -9,6 +9,8 @@ import Link from 'next/link';
 import type { ReactElement } from 'react';
 
 import { DriveSyncControl } from '@/components/drive-sync-control';
+import { usePrivacyMode } from '@/components/privacy-context';
+import { PrivacyToggle } from '@/components/privacy-toggle';
 import { ThemeToggle } from '@/components/theme-toggle';
 
 import styles from './app-header.module.css';
@@ -17,6 +19,8 @@ import styles from './app-header.module.css';
  * Renders the top navigation header shared across Kith views.
  */
 export function AppHeader(): ReactElement {
+  const { isPrivacyMode } = usePrivacyMode();
+
   return (
     <header className={styles.header}>
       <div className={styles.headerInner}>
@@ -28,10 +32,23 @@ export function AppHeader(): ReactElement {
         </Link>
 
         <nav className={styles.actions} aria-label="Sync and display">
+          <PrivacyToggle />
           <DriveSyncControl />
           <ThemeToggle />
         </nav>
       </div>
+
+      {isPrivacyMode ? (
+        <div className={styles.privacyBanner}>
+          <p
+            id="privacy-readonly-hint"
+            className={styles.privacyBannerInner}
+            role="status"
+          >
+            Privacy mode is on — text is scrambled. Turn off privacy mode to edit.
+          </p>
+        </div>
+      ) : null}
     </header>
   );
 }

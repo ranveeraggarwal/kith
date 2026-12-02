@@ -26,6 +26,7 @@ test.describe('Themes, layout invariants, cross-feature flows, and Tier 4 worklo
     await seedLocalJournal(page);
     await assertNoHorizontalOverflow(page);
     await assertTouchTargets(page, [
+      '#privacy-toggle-button',
       '#theme-toggle-button',
       '#add-friend-button',
       '#friend-search-input',

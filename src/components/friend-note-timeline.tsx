@@ -9,6 +9,7 @@ import { ArrowDownUp, Plus } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import { NoteCard } from '@/components/note-card';
+import { PRIVACY_READONLY_HINT } from '@/lib/privacy-scramble';
 import type { Note, NoteSortOrder } from '@/lib/types';
 
 import styles from '@/app/friends/[id]/friend-detail.module.css';
@@ -18,6 +19,7 @@ export interface FriendNoteTimelineProps {
   friendName: string;
   notes: readonly Note[];
   noteOrder: NoteSortOrder;
+  isPrivacyMode?: boolean;
   onToggleOrder: () => void;
   onNewNote: () => void;
   onEditNote: (note: Note) => void;
@@ -31,6 +33,7 @@ export function FriendNoteTimeline({
   friendName,
   notes,
   noteOrder,
+  isPrivacyMode = false,
   onToggleOrder,
   onNewNote,
   onEditNote,
@@ -57,6 +60,9 @@ export function FriendNoteTimeline({
           <button
             type="button"
             className={`btn btn-primary ${styles.desktopNewNoteBtn}`}
+            disabled={isPrivacyMode}
+            title={isPrivacyMode ? PRIVACY_READONLY_HINT : undefined}
+            aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
             onClick={onNewNote}
           >
             <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
@@ -74,7 +80,14 @@ export function FriendNoteTimeline({
             Jot down what you talked about next time you catch up so it is right here
             when you meet again.
           </p>
-          <button type="button" className="btn btn-primary" onClick={onNewNote}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={isPrivacyMode}
+            title={isPrivacyMode ? PRIVACY_READONLY_HINT : undefined}
+            aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
+            onClick={onNewNote}
+          >
             <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
             <span>Write first note</span>
           </button>
@@ -85,6 +98,7 @@ export function FriendNoteTimeline({
             <NoteCard
               key={note.id}
               note={note}
+              isPrivacyMode={isPrivacyMode}
               onEdit={onEditNote}
               onDelete={onDeleteNote}
             />

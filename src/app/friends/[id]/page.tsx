@@ -19,10 +19,12 @@ import { FriendNoteTimeline } from '@/components/friend-note-timeline';
 import { FriendProfileHeader } from '@/components/friend-profile-header';
 import { NoteEditorModal } from '@/components/note-editor-modal';
 import { PinnedContextCard } from '@/components/pinned-context-card';
+import { usePrivacyMode } from '@/components/privacy-context';
 import { getLocalJournalRepository, getRepository } from '@/lib/data/get-repository';
 import { formatNoteDateDisplay } from '@/lib/dates';
 import { computeFriendStats, sortNotesChronologically } from '@/lib/friends-logic';
 import { resolveFriendRouteId } from '@/lib/offline-friend-route';
+import { PRIVACY_READONLY_HINT, scrambleText } from '@/lib/privacy-scramble';
 import type { Note, NoteSortOrder } from '@/lib/types';
 
 import styles from './friend-detail.module.css';
@@ -63,6 +65,7 @@ function getDeleteDialogCopy(
 
 /** Renders the Friend Detail page at `/friends/[id]`. */
 export default function FriendDetailPage(): ReactElement {
+  const { isPrivacyMode } = usePrivacyMode();
   const params = useParams<{ id: string }>();
   const pathname = usePathname();
   const friendId = resolveFriendRouteId(typeof params.id === 'string' ? params.id : '', pathname);
@@ -84,17 +87,38 @@ export default function FriendDetailPage(): ReactElement {
   );
 
   function handleOpenNewNote(): void {
+    if (isPrivacyMode) {
+      return;
+    }
     setEditingNote(null);
     setIsNoteModalOpen(true);
   }
 
+  function handleEditFriend(): void {
+    if (isPrivacyMode) {
+      return;
+    }
+    setIsEditFriendOpen(true);
+  }
+
+  function handleEditNote(target: Note): void {
+    if (isPrivacyMode) {
+      return;
+    }
+    setEditingNote(target);
+    setIsNoteModalOpen(true);
+  }
+
   function handleRequestDelete(target: FriendDeleteTarget): void {
+    if (isPrivacyMode) {
+      return;
+    }
     detail.clearDeleteError();
     setDeleteTarget(target);
   }
 
   async function handleConfirmDelete(): Promise<void> {
-    if (deleteTarget === null) {
+    if (isPrivacyMode || deleteTarget === null) {
       return;
     }
     const succeeded = await detail.confirmDelete(deleteTarget);
@@ -118,7 +142,14 @@ export default function FriendDetailPage(): ReactElement {
   }
 
   const friend = detail.friend;
-  const deleteCopy = getDeleteDialogCopy(deleteTarget, friend?.firstName ?? 'this friend');
+  let displayFirstName = '';
+  if (friend !== null) {
+    displayFirstName = isPrivacyMode ? scrambleText(friend.firstName) : friend.firstName;
+  }
+  const deleteCopy = getDeleteDialogCopy(
+    deleteTarget,
+    displayFirstName.length > 0 ? displayFirstName : 'this friend',
+  );
 
   return (
     <>
@@ -154,30 +185,30 @@ export default function FriendDetailPage(): ReactElement {
               friend={friend}
               daysSinceMet={stats.daysSinceMet}
               noteCount={stats.noteCount}
-              onEditFriend={() => setIsEditFriendOpen(true)}
+              isPrivacyMode={isPrivacyMode}
+              onEditFriend={handleEditFriend}
               onDeleteFriend={() => handleRequestDelete({ kind: 'friend' })}
             />
 
             <PinnedContextCard
-              key={friend.id}
+              key={`${friend.id}:${isPrivacyMode ? 'private' : 'normal'}`}
               pinnedContext={friend.pinnedContext}
+              isPrivacyMode={isPrivacyMode}
               onSave={(nextPinnedContext) =>
                 detail.updateCurrentFriend({ pinnedContext: nextPinnedContext })
               }
             />
 
             <FriendNoteTimeline
-              friendName={friend.firstName}
+              friendName={displayFirstName}
               notes={sortedNotes}
               noteOrder={noteOrder}
+              isPrivacyMode={isPrivacyMode}
               onToggleOrder={() =>
                 setNoteOrder((current) => (current === 'desc' ? 'asc' : 'desc'))
               }
               onNewNote={handleOpenNewNote}
-              onEditNote={(target) => {
-                setEditingNote(target);
-                setIsNoteModalOpen(true);
-              }}
+              onEditNote={handleEditNote}
               onDeleteNote={(target) => handleRequestDelete({ kind: 'note', note: target })}
             />
           </>
@@ -190,15 +221,19 @@ export default function FriendDetailPage(): ReactElement {
             id="add-note-fab"
             type="button"
             className={styles.fab}
+            disabled={isPrivacyMode}
             onClick={handleOpenNewNote}
-            aria-label={`Add note for ${friend.firstName}`}
-            title="Add note"
+            aria-label={
+              isPrivacyMode ? PRIVACY_READONLY_HINT : `Add note for ${friend.firstName}`
+            }
+            aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
+            title={isPrivacyMode ? PRIVACY_READONLY_HINT : 'Add note'}
           >
             <Plus size={26} strokeWidth={2.2} aria-hidden="true" />
           </button>
 
           <FriendFormModal
-            isOpen={isEditFriendOpen}
+            isOpen={isEditFriendOpen && !isPrivacyMode}
             initialFriend={friend}
             onClose={() => setIsEditFriendOpen(false)}
             onSubmit={detail.updateCurrentFriend}
@@ -207,7 +242,7 @@ export default function FriendDetailPage(): ReactElement {
           />
 
           <NoteEditorModal
-            isOpen={isNoteModalOpen}
+            isOpen={isNoteModalOpen && !isPrivacyMode}
             friendId={friend.id}
             friendName={friend.firstName}
             initialNote={editingNote}
@@ -219,7 +254,7 @@ export default function FriendDetailPage(): ReactElement {
           />
 
           <ConfirmDialog
-            isOpen={deleteTarget !== null}
+            isOpen={deleteTarget !== null && !isPrivacyMode}
             isDestructive
             isBusy={detail.isDeleting}
             errorMessage={detail.deleteError}

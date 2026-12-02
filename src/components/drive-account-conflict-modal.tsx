@@ -10,6 +10,7 @@ import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { usePrivacyMode } from '@/components/privacy-context';
 import type { AccountConflictInfo } from '@/lib/drive/journal-types';
 import { useModalDialog } from '@/lib/use-modal-dialog';
 
@@ -28,13 +29,14 @@ export function DriveAccountConflictModal({
   onResolve,
   onDisconnect,
 }: DriveAccountConflictModalProps): ReactElement | null {
+  const { isPrivacyMode } = usePrivacyMode();
   const [isBusy, setIsBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement | null>(null);
 
   useModalDialog({
-    isOpen: true,
+    isOpen: !isPrivacyMode,
     disabled: isBusy,
     disableEscape: true,
     onClose: () => {
@@ -47,6 +49,9 @@ export function DriveAccountConflictModal({
   });
 
   async function runAction(action: () => Promise<void>): Promise<void> {
+    if (isPrivacyMode) {
+      return;
+    }
     setIsBusy(true);
     setError(null);
     try {
@@ -58,7 +63,7 @@ export function DriveAccountConflictModal({
     }
   }
 
-  if (typeof document === 'undefined') {
+  if (isPrivacyMode || typeof document === 'undefined') {
     return null;
   }
 

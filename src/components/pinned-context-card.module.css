@@ -22,10 +22,15 @@
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.emptyPrompt:hover {
+.emptyPrompt:hover:not(:disabled) {
   background-color: var(--bg-subtle);
   border-color: var(--accent-primary);
   color: var(--ink-primary);
+}
+
+.emptyPrompt:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .emptyIcon {
@@ -68,6 +73,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: text;
+}
+
+.bodyTextReadOnly {
+  cursor: default;
 }
 
 .form {

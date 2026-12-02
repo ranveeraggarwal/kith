@@ -29,6 +29,7 @@ function formatLastSynced(iso: string | null): string {
 
 /** Props for `DriveBackupRow`. */
 export interface DriveBackupRowProps {
+  isPrivacyMode?: boolean;
   onExportJson: () => Promise<void>;
   onImportJson: (rawJson: string) => Promise<{ friendCount: number; noteCount: number }>;
   onNotice: (message: string | null) => void;
@@ -36,6 +37,7 @@ export interface DriveBackupRowProps {
 
 /** Portable JSON export and import buttons available in both local and Drive modes. */
 export function DriveBackupRow({
+  isPrivacyMode = false,
   onExportJson,
   onImportJson,
   onNotice,
@@ -43,6 +45,9 @@ export function DriveBackupRow({
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>): Promise<void> {
+    if (isPrivacyMode) {
+      return;
+    }
     const file = event.target.files?.[0];
     event.target.value = '';
     if (file === undefined) {
@@ -78,7 +83,15 @@ export function DriveBackupRow({
         id="import-journal-button"
         type="button"
         className={`btn btn-ghost ${styles.backupBtn}`}
-        onClick={() => importInputRef.current?.click()}
+        disabled={isPrivacyMode}
+        title={isPrivacyMode ? 'Turn off privacy mode to import' : undefined}
+        aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
+        onClick={() => {
+          if (isPrivacyMode) {
+            return;
+          }
+          importInputRef.current?.click();
+        }}
       >
         <Upload size={14} strokeWidth={1.8} aria-hidden="true" />
         <span>Import JSON</span>
@@ -102,6 +115,7 @@ export function DriveBackupRow({
 export interface DriveSyncPopoverProps {
   snapshot: SyncStateSnapshot;
   isBusy: boolean;
+  isPrivacyMode?: boolean;
   backupNotice: string | null;
   onSyncNow: () => void;
   onRecoverCorrupted: () => Promise<void>;
@@ -115,6 +129,7 @@ export interface DriveSyncPopoverProps {
 export function DriveSyncPopover({
   snapshot,
   isBusy,
+  isPrivacyMode = false,
   backupNotice,
   onSyncNow,
   onRecoverCorrupted,
@@ -132,13 +147,18 @@ export function DriveSyncPopover({
     }
   }, [showDisconnectChoices]);
 
+  const displayedEmail = isPrivacyMode ? 'Hidden in privacy mode' : snapshot.email;
+
   return (
     <div className={styles.popover} role="dialog" aria-label="Google Drive sync settings">
       <div className={styles.popoverHeader}>
         <span className={styles.popoverTitle}>Google Drive Sync</span>
-        {snapshot.email !== null ? (
-          <span className={styles.popoverEmail} title={snapshot.email}>
-            {snapshot.email}
+        {displayedEmail !== null ? (
+          <span
+            className={styles.popoverEmail}
+            title={isPrivacyMode ? undefined : displayedEmail}
+          >
+            {displayedEmail}
           </span>
         ) : null}
       </div>
@@ -191,6 +211,7 @@ export function DriveSyncPopover({
         </button>
 
         <DriveBackupRow
+          isPrivacyMode={isPrivacyMode}
           onExportJson={onExportJson}
           onImportJson={onImportJson}
           onNotice={onNotice}
@@ -227,8 +248,17 @@ export function DriveSyncPopover({
               id="disconnect-wipe-local-button"
               type="button"
               className={`btn btn-danger ${styles.popoverActionBtn}`}
-              disabled={isBusy}
+              disabled={isBusy || isPrivacyMode}
+              title={
+                isPrivacyMode
+                  ? 'Turn off privacy mode to erase local data'
+                  : undefined
+              }
+              aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
               onClick={() => {
+                if (isPrivacyMode) {
+                  return;
+                }
                 void onDisconnect(true);
               }}
             >
