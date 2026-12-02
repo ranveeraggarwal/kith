@@ -9,6 +9,7 @@ import Link from 'next/link';
 import type { ReactElement } from 'react';
 
 import { DriveSyncControl } from '@/components/drive-sync-control';
+import { InfoButton } from '@/components/info-button';
 import { usePrivacyMode } from '@/components/privacy-context';
 import { PrivacyToggle } from '@/components/privacy-toggle';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -34,6 +35,7 @@ export function AppHeader(): ReactElement {
         <nav className={styles.actions} aria-label="Sync and display">
           <PrivacyToggle />
           <DriveSyncControl />
+          <InfoButton />
           <ThemeToggle />
         </nav>
       </div>

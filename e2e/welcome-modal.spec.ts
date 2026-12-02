@@ -18,7 +18,7 @@ test.describe('First-time user welcome modal', () => {
     const modal = page.locator('#welcome-modal');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('Welcome to Kith');
-    await expect(modal).toContainText('IndexedDB');
+    await expect(modal).toContainText('Stays on your device');
 
     await assertNoHorizontalOverflow(page);
     await assertTouchTargets(page, ['#welcome-stay-local-button', '#welcome-close-button']);
@@ -51,7 +51,7 @@ test.describe('First-time user welcome modal', () => {
 
     const modal = page.locator('#welcome-modal');
     await expect(modal).toBeVisible();
-    await expect(modal).toContainText('appDataFolder');
+    await expect(modal).toContainText('hidden folder');
     await expect(page.locator('#welcome-connect-drive-button')).toBeVisible();
     await expect(page.locator('#welcome-stay-local-button')).toBeVisible();
 
@@ -64,5 +64,33 @@ test.describe('First-time user welcome modal', () => {
 
     await page.locator('#welcome-stay-local-button').click();
     await expect(modal).toHaveCount(0);
+  });
+
+  test('opens info modal from the top header with overview, sync, and self-hosting link', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.locator('#welcome-stay-local-button').click();
+
+    await assertTouchTargets(page, ['#info-button']);
+    await assertNoHorizontalOverflow(page);
+
+    await page.locator('#info-button').click();
+
+    const infoModal = page.locator('#info-modal');
+    await expect(infoModal).toBeVisible();
+    await expect(infoModal).toContainText('What is this thing?');
+    await expect(infoModal).toContainText('How does it work?');
+    await expect(infoModal).toContainText('How does sync work?');
+    await expect(infoModal).toContainText('Want to self-host it?');
+
+    const githubLink = page.locator('#info-github-link');
+    await expect(githubLink).toHaveAttribute('href', 'https://github.com/ranveeraggarwal/kith');
+
+    await assertNoHorizontalOverflow(page);
+    await assertTouchTargets(page, ['#info-close-button', '#info-done-button']);
+
+    await page.locator('#info-done-button').click();
+    await expect(infoModal).toHaveCount(0);
   });
 });
