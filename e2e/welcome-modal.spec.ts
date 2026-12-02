@@ -21,7 +21,8 @@ test.describe('First-time user welcome modal', () => {
     await expect(modal).toContainText('Stays on your device');
 
     await assertNoHorizontalOverflow(page);
-    await assertTouchTargets(page, ['#welcome-stay-local-button', '#welcome-close-button']);
+    await expect(page.locator('#welcome-close-button')).toHaveCount(0);
+    await assertTouchTargets(page, ['#welcome-stay-local-button']);
 
     await page.locator('#welcome-stay-local-button').click();
     await expect(modal).toHaveCount(0);
@@ -56,10 +57,10 @@ test.describe('First-time user welcome modal', () => {
     await expect(page.locator('#welcome-stay-local-button')).toBeVisible();
 
     await assertNoHorizontalOverflow(page);
+    await expect(page.locator('#welcome-close-button')).toHaveCount(0);
     await assertTouchTargets(page, [
       '#welcome-connect-drive-button',
       '#welcome-stay-local-button',
-      '#welcome-close-button',
     ]);
 
     await page.locator('#welcome-stay-local-button').click();

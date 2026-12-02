@@ -6,7 +6,7 @@
 
 'use client';
 
-import { Cloud, HardDrive, ShieldCheck, X } from 'lucide-react';
+import { Cloud, HardDrive, ShieldCheck } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -100,15 +100,6 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
               Welcome to Kith
             </h2>
           </div>
-          <button
-            id="welcome-close-button"
-            type="button"
-            className="icon-btn"
-            onClick={onDismiss}
-            aria-label="Close welcome modal"
-          >
-            <X size={20} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
 
         <p className={styles.intro}>
