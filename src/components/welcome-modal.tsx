@@ -92,7 +92,7 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
       >
         <div className={styles.headerRow}>
           <div className={styles.titleLockup}>
-            <p className={styles.eyebrow}>Personal relationship journal</p>
+            <p className={styles.eyebrow}>Hey there</p>
             <h2 id="welcome-modal-title" className={`serif-heading ${styles.title}`}>
               Welcome to Kith
             </h2>
@@ -109,8 +109,8 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
         </div>
 
         <p className={styles.intro}>
-          Kith is a quiet pocket notebook for your friendships—so you can jot down catch-ups,
-          pinned details, and stories, and pull up context in seconds before you next meet.
+          A cozy little notebook for your friendships—jot down catch-ups and life updates so
+          you&apos;re always ready for next time.
         </p>
 
         <ul className={styles.storageList} aria-label="How your information is stored">
@@ -119,10 +119,10 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
               <HardDrive size={18} strokeWidth={1.85} />
             </span>
             <div className={styles.storageCopy}>
-              <h3 className={styles.storageTitle}>Stored locally in your browser</h3>
+              <h3 className={styles.storageTitle}>Stays on your device</h3>
               <p className={styles.storageDesc}>
-                Your friends, notes, and photos are saved directly on this device using IndexedDB.
-                There is no central Kith database or account required, and everything works offline.
+                Your friends, notes, and photos live right in your browser. No account needed, no
+                central database, and it works offline.
               </p>
             </div>
           </li>
@@ -138,13 +138,13 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
             <div className={styles.storageCopy}>
               <h3 className={styles.storageTitle}>
                 {syncSnapshot.configured
-                  ? 'Optional Google Drive sync'
-                  : 'Portable backups anytime'}
+                  ? 'Sync across devices (optional)'
+                  : 'Backups whenever you want'}
               </h3>
               <p className={styles.storageDesc}>
                 {syncSnapshot.configured
-                  ? 'Want your journal across devices? Connect Google Drive to sync encrypted (AES-256-GCM) backups inside Kith’s hidden appDataFolder—invisible in Drive and isolated from other apps.'
-                  : 'This deployment is running in local-only mode. You can export or import a portable JSON backup anytime from the Local menu in the top bar.'}
+                  ? 'Connect Google Drive anytime to keep an encrypted copy in a hidden app-only folder inside your own Drive.'
+                  : 'Running locally here—you can export or import a backup file anytime from the Local menu up top.'}
               </p>
             </div>
           </li>
@@ -180,7 +180,7 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
               className={`btn btn-primary ${styles.actionBtn}`}
               onClick={onDismiss}
             >
-              Start journaling locally
+              Let&apos;s get started
             </button>
           )}
         </div>
