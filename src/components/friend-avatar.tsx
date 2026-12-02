@@ -8,7 +8,9 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
+import { usePrivacyMode } from '@/components/privacy-context';
 import { getAvatarSwatch, getFriendInitials } from '@/lib/avatar-image';
+import { scrambleText } from '@/lib/privacy-scramble';
 
 import styles from './friend-avatar.module.css';
 
@@ -50,10 +52,12 @@ export function FriendAvatar({
   avatarUrl,
   size = 'md',
 }: FriendAvatarProps): ReactElement {
+  const { isPrivacyMode } = usePrivacyMode();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const sizeClass = getSizeClassName(size);
   const showImage =
+    !isPrivacyMode &&
     avatarUrl !== null &&
     avatarUrl.trim().length > 0 &&
     failedAvatarUrl !== avatarUrl;
@@ -74,7 +78,12 @@ export function FriendAvatar({
     );
   }
 
-  const initials = getFriendInitials(firstName, lastNameOrTag);
+  const displayFirstName = isPrivacyMode ? scrambleText(firstName) : firstName;
+  const displayLastNameOrTag =
+    isPrivacyMode && lastNameOrTag !== null
+      ? scrambleText(lastNameOrTag)
+      : lastNameOrTag;
+  const initials = getFriendInitials(displayFirstName, displayLastNameOrTag);
   const swatch = getAvatarSwatch(friendId);
 
   return (

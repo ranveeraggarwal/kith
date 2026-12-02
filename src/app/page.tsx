@@ -20,6 +20,7 @@ import {
 import { DriveCallbackBanner } from '@/components/drive-callback-banner';
 import { FriendFormModal } from '@/components/friend-form-modal';
 import { FriendListRow } from '@/components/friend-list-row';
+import { usePrivacyMode } from '@/components/privacy-context';
 import { WelcomeModal } from '@/components/welcome-modal';
 import {
   getDriveSyncManager,
@@ -29,6 +30,7 @@ import {
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
 import { computeFriendsWithStats, filterFriends, sortFriends } from '@/lib/friends-logic';
 import { runTrackedMutation } from '@/lib/mutation-seq';
+import { PRIVACY_READONLY_HINT } from '@/lib/privacy-scramble';
 import { getSafeLocalStorage } from '@/lib/pwa-install';
 import type { Friend, Note, SortMode, UpsertFriendInput } from '@/lib/types';
 import {
@@ -76,6 +78,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 
 /** Renders Kith's local-first Home Screen friend directory. */
 export default function HomePage(): ReactElement {
+  const { isPrivacyMode } = usePrivacyMode();
   const repo = getRepository();
   const localRepo = getLocalJournalRepository();
   const syncManager = getDriveSyncManager();
@@ -149,10 +152,12 @@ export default function HomePage(): ReactElement {
     [friends, notes],
   );
 
+  const effectiveSearchQuery = isPrivacyMode ? '' : searchQuery;
+
   const displayedFriends = useMemo(() => {
-    const filtered = filterFriends(friendsWithStats, notes, searchQuery);
+    const filtered = filterFriends(friendsWithStats, notes, effectiveSearchQuery);
     return sortFriends(filtered, sortMode);
-  }, [friendsWithStats, notes, searchQuery, sortMode]);
+  }, [friendsWithStats, notes, effectiveSearchQuery, sortMode]);
 
   function handleRetryLoad(): void {
     setIsLoading(true);
@@ -164,7 +169,17 @@ export default function HomePage(): ReactElement {
     persistSortMode(mode);
   }
 
+  function handleOpenAddModal(): void {
+    if (isPrivacyMode) {
+      return;
+    }
+    setIsAddModalOpen(true);
+  }
+
   async function handleCreateFriend(input: UpsertFriendInput): Promise<void> {
+    if (isPrivacyMode) {
+      return;
+    }
     await runTrackedMutation(mutationSeqRef, async () => {
       const createdFriend = await repo.createFriend(input);
       setFriends((previous) => [createdFriend, ...previous]);
@@ -219,7 +234,7 @@ export default function HomePage(): ReactElement {
     );
   }
 
-  const trimmedQuery = searchQuery.trim();
+  const trimmedQuery = effectiveSearchQuery.trim();
   const baseCount = friends.length === 1 ? '1 friend' : `${friends.length} friends`;
   const countLabel =
     trimmedQuery.length > 0 ? `${displayedFriends.length} of ${friends.length}` : baseCount;
@@ -242,7 +257,10 @@ export default function HomePage(): ReactElement {
               id="add-friend-button"
               type="button"
               className="btn btn-primary"
-              onClick={() => setIsAddModalOpen(true)}
+              disabled={isPrivacyMode}
+              title={isPrivacyMode ? PRIVACY_READONLY_HINT : undefined}
+              aria-describedby={isPrivacyMode ? 'privacy-readonly-hint' : undefined}
+              onClick={handleOpenAddModal}
             >
               <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
               <span>Add Friend</span>
@@ -252,7 +270,8 @@ export default function HomePage(): ReactElement {
           <DirectoryToolbar
             searchQuery={searchQuery}
             sortMode={sortMode}
-            isShortcutDisabled={isAddModalOpen || isWelcomeModalOpen}
+            isShortcutDisabled={isAddModalOpen || isWelcomeModalOpen || isPrivacyMode}
+            isSearchDisabled={isPrivacyMode}
             onSearchChange={setSearchQuery}
             onSelectSort={handleSelectSort}
           />
@@ -262,7 +281,11 @@ export default function HomePage(): ReactElement {
           </Suspense>
 
           {friends.length === 0 ? (
-            <DirectoryStateCard variant="empty" onAddFriend={() => setIsAddModalOpen(true)} />
+            <DirectoryStateCard
+              variant="empty"
+              isReadOnly={isPrivacyMode}
+              onAddFriend={handleOpenAddModal}
+            />
           ) : null}
 
           {friends.length > 0 && displayedFriends.length === 0 ? (
@@ -286,7 +309,7 @@ export default function HomePage(): ReactElement {
       </main>
 
       <FriendFormModal
-        isOpen={isAddModalOpen}
+        isOpen={isAddModalOpen && !isPrivacyMode}
         onClose={() => setIsAddModalOpen(false)}
         onSubmit={handleCreateFriend}
         onUploadAvatar={(blob, mimeType) => repo.uploadAvatar(blob, mimeType)}

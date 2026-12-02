@@ -8,6 +8,8 @@
 import { AlertCircle, BookOpen, Plus, RefreshCw, SearchX } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import { PRIVACY_READONLY_HINT } from '@/lib/privacy-scramble';
+
 import styles from './directory-state-card.module.css';
 
 /** Discriminated props for the DirectoryStateCard component. */
@@ -21,6 +23,7 @@ export type DirectoryStateCardProps =
   | {
       variant: 'empty';
       onAddFriend: () => void;
+      isReadOnly?: boolean;
     }
   | {
       variant: 'no-matches';
@@ -52,6 +55,7 @@ export function DirectoryStateCard(props: DirectoryStateCardProps): ReactElement
   }
 
   if (props.variant === 'empty') {
+    const isReadOnly = props.isReadOnly ?? false;
     return (
       <div className={styles.card}>
         <div className={styles.icon} aria-hidden="true">
@@ -62,7 +66,14 @@ export function DirectoryStateCard(props: DirectoryStateCardProps): ReactElement
           Add your first friend to remember the stories, favorites, and catch-ups
           that matter most.
         </p>
-        <button type="button" className="btn btn-primary" onClick={props.onAddFriend}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={isReadOnly}
+          title={isReadOnly ? PRIVACY_READONLY_HINT : undefined}
+          aria-describedby={isReadOnly ? 'privacy-readonly-hint' : undefined}
+          onClick={props.onAddFriend}
+        >
           <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>Add your first friend</span>
         </button>

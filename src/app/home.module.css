@@ -80,6 +80,12 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
+.searchInput:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  background-color: var(--bg-subtle);
+}
+
 .searchInput::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;

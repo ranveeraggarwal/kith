@@ -11,12 +11,15 @@ import Link from 'next/link';
 import type { ReactElement } from 'react';
 
 import { FriendAvatar } from '@/components/friend-avatar';
+import { usePrivacyMode } from '@/components/privacy-context';
 import { formatDaysSinceMet } from '@/lib/dates';
+import { scrambleText } from '@/lib/privacy-scramble';
 import type { FriendWithStats } from '@/lib/types';
 
 import styles from './friend-list-row.module.css';
 
 const RECENT_MEETUP_THRESHOLD_DAYS = 7;
+const PINNED_SNIPPET_PREFIX = 'Pinned: ';
 
 /** Props for the FriendListRow component. */
 export interface FriendListRowProps {
@@ -49,18 +52,50 @@ function isRecentMeetup(daysSinceMet: number | null): boolean {
   return daysSinceMet >= 0 && daysSinceMet <= RECENT_MEETUP_THRESHOLD_DAYS;
 }
 
+function formatDisplayTag(
+  lastNameOrTag: string | null,
+  isPrivacyMode: boolean,
+): string | null {
+  if (lastNameOrTag === null || lastNameOrTag.trim().length === 0) {
+    return null;
+  }
+  return isPrivacyMode ? scrambleText(lastNameOrTag) : lastNameOrTag;
+}
+
+function formatDisplaySnippet(
+  snippet: string | null,
+  isPinned: boolean,
+  isPrivacyMode: boolean,
+): string | null {
+  if (snippet === null || !isPrivacyMode) {
+    return snippet;
+  }
+  if (isPinned && snippet.startsWith(PINNED_SNIPPET_PREFIX)) {
+    const body = snippet.slice(PINNED_SNIPPET_PREFIX.length);
+    return `${PINNED_SNIPPET_PREFIX}${scrambleText(body)}`;
+  }
+  return scrambleText(snippet);
+}
+
 /**
  * Renders a tappable friend row linking to that friend's chronological profile.
  */
 export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
-  const hasTag =
-    friend.lastNameOrTag !== null && friend.lastNameOrTag.trim().length > 0;
+  const { isPrivacyMode } = usePrivacyMode();
+  const displayFirstName = isPrivacyMode
+    ? scrambleText(friend.firstName)
+    : friend.firstName;
+  const displayTag = formatDisplayTag(friend.lastNameOrTag, isPrivacyMode);
   const recencyLabel = formatDaysSinceMet(friend.daysSinceMet);
   const badgeClassName = isRecentMeetup(friend.daysSinceMet)
     ? 'recency-badge recency-badge-recent'
     : 'recency-badge';
-  const snippetText = friend.matchedSnippet;
   const isPinnedSnippet = friend.matchedSnippetSource === 'pinned';
+  const displaySnippet = formatDisplaySnippet(
+    friend.matchedSnippet,
+    isPinnedSnippet,
+    isPrivacyMode,
+  );
 
   return (
     <Link href={`/friends/${friend.id}`} className={styles.rowLink}>
@@ -75,9 +110,9 @@ export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
 
         <div className={styles.identity}>
           <div className={styles.nameLine}>
-            <span className={styles.firstName}>{friend.firstName}</span>
-            {hasTag ? (
-              <span className={styles.tag}>· {friend.lastNameOrTag}</span>
+            <span className={styles.firstName}>{displayFirstName}</span>
+            {displayTag !== null ? (
+              <span className={styles.tag}>· {displayTag}</span>
             ) : null}
           </div>
           <div className={styles.metaLine}>
@@ -93,9 +128,9 @@ export function FriendListRow({ friend }: FriendListRowProps): ReactElement {
         </div>
       </div>
 
-      {snippetText !== null ? (
-        <p className={styles.snippet} title={snippetText}>
-          {isPinnedSnippet ? snippetText : `“${snippetText}”`}
+      {displaySnippet !== null ? (
+        <p className={styles.snippet} title={displaySnippet}>
+          {isPinnedSnippet ? displaySnippet : `“${displaySnippet}”`}
         </p>
       ) : null}
     </Link>

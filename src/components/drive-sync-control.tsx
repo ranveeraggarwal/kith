@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DriveAccountConflictModal } from '@/components/drive-account-conflict-modal';
 import { DriveBackupRow, DriveSyncPopover } from '@/components/drive-sync-popover';
+import { usePrivacyMode } from '@/components/privacy-context';
 import { buildGoogleConnectPath } from '@/lib/auth/redirect';
 import { getDriveSyncManager, getLocalJournalRepository } from '@/lib/data/get-repository';
 import type { SyncStateSnapshot } from '@/lib/drive/journal-types';
@@ -96,6 +97,7 @@ function renderSyncStatusIcon(snapshot: SyncStateSnapshot, isErrorLike: boolean)
 
 /** Renders local-only backup tools or Google Drive sync controls in the header. */
 export function DriveSyncControl(): ReactElement {
+  const { isPrivacyMode } = usePrivacyMode();
   const syncManager = getDriveSyncManager();
   const localRepo = getLocalJournalRepository();
   const snapshot = useSyncExternalStore(
@@ -163,6 +165,9 @@ export function DriveSyncControl(): ReactElement {
   }
 
   async function handleDisconnect(wipeLocal: boolean): Promise<void> {
+    if (wipeLocal && isPrivacyMode) {
+      return;
+    }
     setIsBusy(true);
     try {
       await syncManager.disconnectDrive({ wipeLocal });
@@ -215,6 +220,7 @@ export function DriveSyncControl(): ReactElement {
             ) : null}
             <div className={styles.popoverActions}>
               <DriveBackupRow
+                isPrivacyMode={isPrivacyMode}
                 onExportJson={handleExportJson}
                 onImportJson={(raw) => localRepo.importJournalJson(raw)}
                 onNotice={setBackupNotice}
@@ -250,6 +256,12 @@ export function DriveSyncControl(): ReactElement {
     snapshot.status === 'corrupted' ||
     snapshot.status === 'account-conflict';
   const statusClass = getSyncButtonStatusClass(snapshot, isErrorLike);
+  let syncButtonTitle = label;
+  if (isPrivacyMode) {
+    syncButtonTitle = `Google Drive — ${label}`;
+  } else if (snapshot.email !== null) {
+    syncButtonTitle = `Google Drive (${snapshot.email}) — ${label}`;
+  }
 
   return (
     <>
@@ -263,7 +275,7 @@ export function DriveSyncControl(): ReactElement {
           aria-expanded={isMenuOpen}
           aria-haspopup="dialog"
           aria-label={`Google Drive sync: ${label}`}
-          title={snapshot.email !== null ? `Google Drive (${snapshot.email}) — ${label}` : label}
+          title={syncButtonTitle}
         >
           {renderSyncStatusIcon(snapshot, isErrorLike)}
           <span className={styles.buttonLabel}>{label}</span>
@@ -273,6 +285,7 @@ export function DriveSyncControl(): ReactElement {
           <DriveSyncPopover
             snapshot={snapshot}
             isBusy={isBusy}
+            isPrivacyMode={isPrivacyMode}
             backupNotice={backupNotice}
             onSyncNow={() => {
               void syncManager.syncNow();
@@ -286,7 +299,7 @@ export function DriveSyncControl(): ReactElement {
         ) : null}
       </div>
 
-      {snapshot.accountConflict !== null ? (
+      {snapshot.accountConflict !== null && !isPrivacyMode ? (
         <DriveAccountConflictModal
           conflict={snapshot.accountConflict}
           onResolve={(strategy) => syncManager.resolveAccountConflict(strategy)}

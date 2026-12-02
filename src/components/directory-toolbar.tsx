@@ -58,6 +58,7 @@ export interface DirectoryToolbarProps {
   searchQuery: string;
   sortMode: SortMode;
   isShortcutDisabled: boolean;
+  isSearchDisabled?: boolean;
   onSearchChange: (value: string) => void;
   onSelectSort: (mode: SortMode) => void;
 }
@@ -82,10 +83,12 @@ export function DirectoryToolbar({
   searchQuery,
   sortMode,
   isShortcutDisabled,
+  isSearchDisabled = false,
   onSearchChange,
   onSelectSort,
 }: DirectoryToolbarProps): ReactElement {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const displayedQuery = isSearchDisabled ? '' : searchQuery;
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent): void => {
@@ -95,6 +98,7 @@ export function DirectoryToolbar({
         event.ctrlKey ||
         event.altKey ||
         isShortcutDisabled ||
+        isSearchDisabled ||
         isEditableTarget(event.target)
       ) {
         return;
@@ -107,7 +111,7 @@ export function DirectoryToolbar({
     return () => {
       window.removeEventListener('keydown', handleShortcut);
     };
-  }, [isShortcutDisabled]);
+  }, [isShortcutDisabled, isSearchDisabled]);
 
   return (
     <div className={styles.controls}>
@@ -123,18 +127,29 @@ export function DirectoryToolbar({
           id="friend-search-input"
           type="search"
           className={styles.searchInput}
-          placeholder="Search friends or notes…"
-          value={searchQuery}
+          placeholder={
+            isSearchDisabled
+              ? 'Search disabled in privacy mode'
+              : 'Search friends or notes…'
+          }
+          title={
+            isSearchDisabled ? 'Turn off privacy mode to search' : undefined
+          }
+          aria-describedby={
+            isSearchDisabled ? 'privacy-readonly-hint' : undefined
+          }
+          disabled={isSearchDisabled}
+          value={displayedQuery}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && searchQuery.length > 0) {
+            if (event.key === 'Escape' && displayedQuery.length > 0) {
               event.preventDefault();
               onSearchChange('');
             }
           }}
           autoComplete="off"
         />
-        {searchQuery.length > 0 ? (
+        {!isSearchDisabled && displayedQuery.length > 0 ? (
           <button
             type="button"
             className={styles.clearSearchBtn}
