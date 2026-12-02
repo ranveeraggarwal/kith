@@ -57,7 +57,7 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
           <div className={styles.titleLockup}>
             <p className={styles.eyebrow}>About Kith</p>
             <h2 id="info-modal-title" className={`serif-heading ${styles.title}`}>
-              A little notebook for your people
+              A little notebook for your friends
             </h2>
           </div>
           <button
@@ -79,8 +79,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>What is this thing?</h3>
               <p className={styles.sectionDesc}>
-                A quiet pocket journal for your friendships. Jot down life updates after a
-                catch-up, pin the evergreen stuff, and skim it in ten seconds before you meet
+                A personal journal for keeping up with the people you care about. Write down life
+                updates after a hangout, pin the important stuff, and skim it before you meet
                 again.
               </p>
             </div>
@@ -93,9 +93,9 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>How does it work?</h3>
               <p className={styles.sectionDesc}>
-                Everything stays right here in your browser—no account, no central database, and
-                it works offline. You can also export or import a backup file anytime from the top
-                bar.
+                Everything stays right in your browser. There&apos;s no account, no central
+                database, and it works offline. You can also export or import a backup file
+                anytime from the top bar.
               </p>
             </div>
           </li>
@@ -107,9 +107,9 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>How does sync work?</h3>
               <p className={styles.sectionDesc}>
-                Connect Google Drive if you want your notes on multiple devices. Kith keeps an
-                encrypted copy in a hidden app-only folder inside your own Drive—our server never
-                stores your notes.
+                Connect Google Drive to keep your notes in sync across devices. Kith saves an
+                encrypted copy in a hidden folder inside your own Drive. Nothing is ever stored on
+                our server.
               </p>
             </div>
           </li>
@@ -121,9 +121,9 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
             <div className={styles.sectionCopy}>
               <h3 className={styles.sectionTitle}>Want to self-host it?</h3>
               <p className={styles.sectionDesc}>
-                Rather not trust someone else&apos;s hosted copy? Totally fair—Kith is open
-                source. Clone the repo, deploy your own copy on Vercel in minutes, and optionally
-                add your own Google OAuth keys for Drive sync.
+                Don&apos;t want to trust someone else&apos;s hosted copy? Totally fair. Kith is
+                open source, so you can grab the code on GitHub and host your own copy on Vercel
+                in a few minutes.
               </p>
               <a
                 id="info-github-link"

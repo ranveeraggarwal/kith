@@ -51,7 +51,7 @@ test.describe('First-time user welcome modal', () => {
 
     const modal = page.locator('#welcome-modal');
     await expect(modal).toBeVisible();
-    await expect(modal).toContainText('hidden app-only folder');
+    await expect(modal).toContainText('hidden folder');
     await expect(page.locator('#welcome-connect-drive-button')).toBeVisible();
     await expect(page.locator('#welcome-stay-local-button')).toBeVisible();
 

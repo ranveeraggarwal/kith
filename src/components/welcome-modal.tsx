@@ -109,8 +109,8 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
         </div>
 
         <p className={styles.intro}>
-          A cozy little notebook for your friendships—jot down catch-ups and life updates so
-          you&apos;re always ready for next time.
+          A simple little notebook for your friends. Jot down what&apos;s new after you hang out,
+          so you remember it next time.
         </p>
 
         <ul className={styles.storageList} aria-label="How your information is stored">
@@ -121,8 +121,7 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
             <div className={styles.storageCopy}>
               <h3 className={styles.storageTitle}>Stays on your device</h3>
               <p className={styles.storageDesc}>
-                Your friends, notes, and photos live right in your browser. No account needed, no
-                central database, and it works offline.
+                Everything is saved right in your browser. No account needed, and it works offline.
               </p>
             </div>
           </li>
@@ -137,14 +136,12 @@ function WelcomeModalContent({ onDismiss }: { onDismiss: () => void }): ReactEle
             </span>
             <div className={styles.storageCopy}>
               <h3 className={styles.storageTitle}>
-                {syncSnapshot.configured
-                  ? 'Sync across devices (optional)'
-                  : 'Backups whenever you want'}
+                {syncSnapshot.configured ? 'Sync across devices' : 'Easy backups'}
               </h3>
               <p className={styles.storageDesc}>
                 {syncSnapshot.configured
-                  ? 'Connect Google Drive anytime to keep an encrypted copy in a hidden app-only folder inside your own Drive.'
-                  : 'Running locally here—you can export or import a backup file anytime from the Local menu up top.'}
+                  ? 'Connect Google Drive if you want your notes on other devices. Everything is encrypted and tucked away in a hidden folder in your own Drive.'
+                  : 'You are in local mode here. You can export or import a backup file anytime from the Local menu up top.'}
               </p>
             </div>
           </li>
