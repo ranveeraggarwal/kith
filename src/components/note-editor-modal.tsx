@@ -11,6 +11,7 @@ import type { FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BottomSheetHandle } from '@/components/bottom-sheet-handle';
 import { RichTextEditor } from '@/components/rich-text-editor';
 import { isValidIsoDate } from '@/lib/dates';
 import { htmlToPlainText, sanitizeNoteHtml } from '@/lib/sanitize';
@@ -140,6 +141,8 @@ function NoteEditorForm(
         aria-modal="true"
         aria-labelledby="note-editor-modal-title"
       >
+        <BottomSheetHandle sheetRef={sheetRef} onDismiss={handleRequestClose} disabled={isSaving} />
+
         <div className={styles.headerRow}>
           <h2 id="note-editor-modal-title" className={`serif-heading ${styles.title}`}>
             {modalTitle}

@@ -5,11 +5,12 @@
 
 'use client';
 
-import { Cloud, Code2, ExternalLink, HardDrive, Heart, X } from 'lucide-react';
+import { Cloud, Code2, ExternalLink, HardDrive, Heart } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BottomSheetHandle } from '@/components/bottom-sheet-handle';
 import { useModalDialog } from '@/lib/use-modal-dialog';
 
 import styles from './info-modal.module.css';
@@ -53,6 +54,8 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
         aria-modal="true"
         aria-labelledby="info-modal-title"
       >
+        <BottomSheetHandle sheetRef={sheetRef} onDismiss={onClose} />
+
         <div className={styles.headerRow}>
           <div className={styles.titleLockup}>
             <p className={styles.eyebrow}>About Kith</p>
@@ -60,15 +63,6 @@ function InfoModalContent({ onClose }: { onClose: () => void }): ReactElement {
               A little notebook for your friends
             </h2>
           </div>
-          <button
-            id="info-close-button"
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="Close info modal"
-          >
-            <X size={20} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
 
         <ul className={styles.sectionList} aria-label="How Kith works">

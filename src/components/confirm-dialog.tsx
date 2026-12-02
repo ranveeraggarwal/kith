@@ -9,6 +9,7 @@ import type { ReactElement } from 'react';
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BottomSheetHandle } from '@/components/bottom-sheet-handle';
 import { useModalDialog } from '@/lib/use-modal-dialog';
 
 import styles from './confirm-dialog.module.css';
@@ -93,6 +94,8 @@ export function ConfirmDialog({
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-description"
       >
+        <BottomSheetHandle sheetRef={sheetRef} onDismiss={onCancel} disabled={isBusy} />
+
         <h2
           id="confirm-dialog-title"
           className={`serif-heading ${styles.title}`}

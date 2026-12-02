@@ -10,6 +10,7 @@ import type { FormEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BottomSheetHandle } from '@/components/bottom-sheet-handle';
 import type { FriendFormDraftState } from '@/components/discard-changes-bar';
 import {
   buildUpsertFriendInput, createInitialFriendFormDraft, DiscardChangesBar,
@@ -154,6 +155,7 @@ function FriendFormModalContent(
       }}
     >
       <div ref={sheetRef} tabIndex={-1} className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="friend-modal-title">
+        <BottomSheetHandle sheetRef={sheetRef} onDismiss={handleDismissRequest} disabled={isBusy} />
         <div className={styles.headerRow}>
           <h2 id="friend-modal-title" className={`serif-heading ${styles.title}`}>
             {isEditMode ? 'Edit friend' : 'Add friend'}
